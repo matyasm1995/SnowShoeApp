@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   haversineKm,
+  matchPointToTrack,
   type ActivityRoute,
   type CheckpointGate,
 } from '../data/routes';
@@ -231,26 +232,18 @@ export function useLocationPacing(
       };
     }
 
-    let bestDistKm = Infinity;
-    let bestAlongKm = 0;
-    let bestEle = route.trailhead.elevationMeters;
-
-    for (let i = 0; i < route.track.length; i++) {
-      const pt = route.track[i];
-      if (!pt) continue;
-      const d = haversineKm(coords.lat, coords.lon, pt.lat, pt.lon);
-      if (d < bestDistKm) {
-        bestDistKm = d;
-        bestAlongKm = pt.cumDistanceKm;
-        bestEle = pt.ele;
-      }
-    }
+    const matched = matchPointToTrack(
+      coords.lat,
+      coords.lon,
+      route.track,
+      route.trailhead.elevationMeters
+    );
 
     return {
       distanceFromParkingKm: distToParking,
-      distanceAlongTrackKm: bestAlongKm,
-      distanceOffRouteMeters: Math.round(bestDistKm * 1000),
-      nearestTrackEleM: bestEle,
+      distanceAlongTrackKm: matched.distanceAlongTrackKm,
+      distanceOffRouteMeters: matched.distanceOffRouteMeters,
+      nearestTrackEleM: matched.nearestTrackEleM,
     };
   }, [coords, route.track, route.trailhead]);
 

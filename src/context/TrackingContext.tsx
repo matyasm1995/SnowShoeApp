@@ -15,6 +15,7 @@ import { Platform } from 'react-native';
 import {
   getRouteById,
   haversineKm,
+  matchPointToTrack,
   type ActivityRoute,
   type CheckpointGate,
 } from '../data/routes';
@@ -223,23 +224,17 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
       };
     }
 
-    let bestDistKm = Infinity;
-    let bestAlongKm = 0;
-    let bestEle = trackedRoute.trailhead.elevationMeters;
-
-    for (const pt of trackedRoute.track) {
-      const d = haversineKm(sample.lat, sample.lon, pt.lat, pt.lon);
-      if (d < bestDistKm) {
-        bestDistKm = d;
-        bestAlongKm = pt.cumDistanceKm;
-        bestEle = pt.ele;
-      }
-    }
+    const matched = matchPointToTrack(
+      sample.lat,
+      sample.lon,
+      trackedRoute.track,
+      trackedRoute.trailhead.elevationMeters
+    );
 
     return {
-      distanceAlongTrackKm: bestAlongKm,
-      distanceOffRouteMeters: Math.round(bestDistKm * 1000),
-      nearestTrackEleM: bestEle,
+      distanceAlongTrackKm: matched.distanceAlongTrackKm,
+      distanceOffRouteMeters: matched.distanceOffRouteMeters,
+      nearestTrackEleM: matched.nearestTrackEleM,
     };
   }, [sample, trackedRoute]);
 

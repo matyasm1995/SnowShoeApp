@@ -89,6 +89,80 @@ export function bearingDegrees(lat1: number, lon1: number, lat2: number, lon2: n
   return Math.round((toDeg(Math.atan2(y, x)) + 360) % 360);
 }
 
+export interface TrackMatchResult {
+  distanceAlongTrackKm: number;
+  distanceOffRouteMeters: number;
+  nearestTrackEleM: number;
+}
+
+/**
+ * Projects a GPS point onto the closest segment of a track polyline so progress
+ * interpolates smoothly between waypoints instead of jumping between vertices.
+ */
+export function matchPointToTrack(
+  lat: number,
+  lon: number,
+  track: readonly TrackPoint[],
+  fallbackEle: number
+): TrackMatchResult {
+  if (track.length === 0) {
+    return {
+      distanceAlongTrackKm: 0,
+      distanceOffRouteMeters: 0,
+      nearestTrackEleM: fallbackEle,
+    };
+  }
+  if (track.length === 1) {
+    const pt = track[0]!;
+    return {
+      distanceAlongTrackKm: pt.cumDistanceKm,
+      distanceOffRouteMeters: Math.round(haversineKm(lat, lon, pt.lat, pt.lon) * 1000),
+      nearestTrackEleM: pt.ele,
+    };
+  }
+
+  const cosLat = Math.cos((lat * Math.PI) / 180);
+  const metersPerDegLat = 111320;
+  const metersPerDegLon = 111320 * cosLat;
+  const px = lon * metersPerDegLon;
+  const py = lat * metersPerDegLat;
+
+  let bestDistM = Infinity;
+  let bestAlongKm = 0;
+  let bestEle = fallbackEle;
+
+  for (let i = 0; i < track.length - 1; i++) {
+    const a = track[i]!;
+    const b = track[i + 1]!;
+    const ax = a.lon * metersPerDegLon;
+    const ay = a.lat * metersPerDegLat;
+    const bx = b.lon * metersPerDegLon;
+    const by = b.lat * metersPerDegLat;
+
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    const t =
+      len2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
+
+    const projX = ax + t * dx;
+    const projY = ay + t * dy;
+    const distM = Math.hypot(px - projX, py - projY);
+
+    if (distM < bestDistM) {
+      bestDistM = distM;
+      bestAlongKm = a.cumDistanceKm + t * (b.cumDistanceKm - a.cumDistanceKm);
+      bestEle = a.ele + t * (b.ele - a.ele);
+    }
+  }
+
+  return {
+    distanceAlongTrackKm: Math.round(bestAlongKm * 100) / 100,
+    distanceOffRouteMeters: Math.round(bestDistM),
+    nearestTrackEleM: Math.round(bestEle),
+  };
+}
+
 function buildInterpolatedTrack(
   coords: readonly (readonly [number, number])[],
   startEle: number,
@@ -210,29 +284,64 @@ const RUNDFJELLET_NORTH_RAW: readonly (readonly [number, number])[] = [
 ];
 
 const FATBIKE_MEASURED_RAW: readonly (readonly [number, number, number])[] = [
-  [69.649410, 18.958100, 5.3],
-  [69.649040, 18.954790, 6.2],
-  [69.650070, 18.947690, 22.8],
-  [69.652490, 18.943780, 65.8],
-  [69.654560, 18.942540, 94.0],
-  [69.657980, 18.938990, 97.4],
-  [69.660600, 18.939040, 100.2],
-  [69.664240, 18.943750, 105.0],
-  [69.667625, 18.948433, 114.2],
-  [69.670840, 18.954050, 108.5],
-  [69.673870, 18.955470, 89.2],
-  [69.677510, 18.960030, 81.9],
-  [69.680550, 18.963150, 71.7],
-  [69.684430, 18.967540, 62.3],
-  [69.687310, 18.969330, 54.0],
-  [69.689710, 18.972230, 39.2],
-  [69.691550, 18.983010, 38.4],
-  [69.692970, 18.986330, 31.3],
-  [69.696760, 18.982290, 60.4],
-  [69.701070, 18.986640, 75.4],
-  [69.704410, 18.993610, 96.4],
-  [69.705240, 19.000618, 136.0],
-  [69.705160, 19.001950, 132.6],
+  [69.649728, 18.957733, 5.0],
+  [69.649671, 18.955078, 26.2],
+  [69.650016, 18.952543, 37.4],
+  [69.651104, 18.951664, 30.3],
+  [69.651516, 18.949412, 47.5],
+  [69.652669, 18.949616, 56.8],
+  [69.654454, 18.943911, 87.2],
+  [69.654601, 18.942817, 95.6],
+  [69.654114, 18.942229, 94.6],
+  [69.654591, 18.942200, 104.6],
+  [69.654139, 18.938961, 101.8],
+  [69.654997, 18.939843, 98.8],
+  [69.656437, 18.937118, 103.4],
+  [69.657958, 18.939555, 105.7],
+  [69.658920, 18.939365, 109.6],
+  [69.658864, 18.938097, 102.4],
+  [69.658992, 18.939497, 110.4],
+  [69.662013, 18.945811, 108.7],
+  [69.664303, 18.943942, 104.8],
+  [69.666986, 18.947288, 114.8],
+  [69.668943, 18.951437, 111.2],
+  [69.671620, 18.955064, 105.2],
+  [69.675898, 18.957519, 91.4],
+  [69.677084, 18.956521, 89.7],
+  [69.678892, 18.956732, 102.5],
+  [69.681148, 18.959240, 82.4],
+  [69.684007, 18.964338, 61.8],
+  [69.683627, 18.965826, 74.0],
+  [69.682906, 18.966685, 72.2],
+  [69.682927, 18.967371, 74.1],
+  [69.683598, 18.969228, 63.3],
+  [69.684577, 18.970012, 68.1],
+  [69.686576, 18.977376, 64.6],
+  [69.688098, 18.979988, 69.5],
+  [69.690081, 18.982049, 76.5],
+  [69.691236, 18.982294, 89.5],
+  [69.692050, 18.988934, 81.4],
+  [69.693538, 18.987836, 87.1],
+  [69.694404, 18.982216, 97.6],
+  [69.695769, 18.981441, 92.6],
+  [69.695893, 18.980551, 92.5],
+  [69.695561, 18.978911, 74.4],
+  [69.695742, 18.978328, 73.5],
+  [69.702165, 18.979317, 47.1],
+  [69.704307, 18.982583, 54.5],
+  [69.704890, 18.984272, 63.4],
+  [69.705482, 18.988419, 75.0],
+  [69.707677, 18.994367, 67.7],
+  [69.708152, 18.995445, 66.3],
+  [69.709727, 18.995656, 58.8],
+  [69.710807, 19.000066, 77.0],
+  [69.709890, 19.003420, 77.0],
+  [69.708929, 19.002317, 82.7],
+  [69.707003, 19.003404, 105.7],
+  [69.706484, 19.002182, 115.1],
+  [69.705835, 19.003310, 127.8],
+  [69.705322, 19.000826, 130.7],
+  [69.705111, 19.002118, 146.8],
 ];
 
 const COFFEE_HIKE_MEASURED_RAW: readonly (readonly [number, number, number])[] = [
@@ -244,12 +353,12 @@ const COFFEE_HIKE_MEASURED_RAW: readonly (readonly [number, number, number])[] =
 
 const tverrfjelletTrack = buildInterpolatedTrack(TVERRFJELLET_RAW, 105, 524);
 const rundfjelletTrack = buildInterpolatedTrack(RUNDFJELLET_NORTH_RAW, 10, 472);
-const fatbikeTrack = buildMeasuredTrack(FATBIKE_MEASURED_RAW, 10.33);
+const fatbikeTrack = buildMeasuredTrack(FATBIKE_MEASURED_RAW, 10.36);
 const coffeeTrack = buildMeasuredTrack(COFFEE_HIKE_MEASURED_RAW);
 
 const tverrDist = tverrfjelletTrack[tverrfjelletTrack.length - 1]?.cumDistanceKm ?? 1.9;
 const rundDist = rundfjelletTrack[rundfjelletTrack.length - 1]?.cumDistanceKm ?? 2.3;
-const fatbikeDist = fatbikeTrack[fatbikeTrack.length - 1]?.cumDistanceKm ?? 10.33;
+const fatbikeDist = fatbikeTrack[fatbikeTrack.length - 1]?.cumDistanceKm ?? 10.36;
 const coffeeDist = coffeeTrack[coffeeTrack.length - 1]?.cumDistanceKm ?? 1.7;
 
 export const ROUTE_CATALOG: readonly ActivityRoute[] = [
@@ -474,30 +583,30 @@ export const ROUTE_CATALOG: readonly ActivityRoute[] = [
     usesBridgeWarning: false,
     hasActiveTracking: true,
     trackingMode: 'distance',
-    trailhead: { latitude: 69.649410, longitude: 18.958100, elevationMeters: 5 },
+    trailhead: { latitude: 69.649728, longitude: 18.957733, elevationMeters: 5 },
     weatherPoint: { latitude: 69.680550, longitude: 18.963150, elevationMeters: 72 },
     summit: null,
-    ascentBearingDeg: bearingDegrees(69.649410, 18.958100, 69.705240, 19.000618),
+    ascentBearingDeg: bearingDegrees(69.649728, 18.957733, 69.705111, 19.002118),
     totalDistanceKm: fatbikeDist,
     gates: [
       {
         id: 'fb-mid',
         label: 'Prestvannet / Charlottenlund Ridge',
-        targetElevationMeters: 114,
-        targetDistanceKm: fatbikeTrack[8]?.cumDistanceKm ?? 3.5,
+        targetElevationMeters: 115,
+        targetDistanceKm: fatbikeTrack[19]?.cumDistanceKm ?? 2.94,
         offsetMinutes: 35,
-        lat: 69.667625,
-        lon: 18.948433,
+        lat: 69.666986,
+        lon: 18.947288,
       },
       {
         id: 'fb-turn',
         label: 'Turning Point · North End',
-        targetElevationMeters: 136,
+        targetElevationMeters: 147,
         targetDistanceKm: fatbikeDist,
         offsetMinutes: 90,
         isTurnaround: true,
-        lat: 69.705240,
-        lon: 19.000618,
+        lat: 69.705111,
+        lon: 19.002118,
       },
     ],
     track: fatbikeTrack,
