@@ -2481,7 +2481,6 @@ var SCHEDULE_SNAPSHOT_PROP_KEY = "SCHEDULE_SNAPSHOT_V1";
 var ENABLE_SCHEDULE_CHANGE_PUSH = false;
 var GEMINI_API_KEY_PROP = "GEMINI_API_KEY";
 var GEMINI_MODELS = [
-  "gemini-3.8-flash-lite",
   "gemini-flash-lite-latest",
   "gemini-3.8-flash",
   "gemini-flash-latest"
@@ -3018,15 +3017,19 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
   });
 
   var prompt =
-    "You are a factual, concise outdoor operations assistant for Tromsø Outdoor guides in Arctic Norway.\n" +
-    "Write a friendly morning briefing message (2 to 3 short sentences, max 290 characters total, plain text with NO markdown, NO asterisks, NO bullet points) using ONLY the facts in this JSON:\n" +
+    "You are an experienced Tromsø Outdoor lead guide texting a colleague their morning briefing before work.\n" +
+    "Write a natural, helpful 2–3 sentence message (max 280 characters, plain text, NO markdown, NO bullet points) using ONLY the facts in this JSON:\n" +
     contextJson + "\n\n" +
-    "Strict accuracy rules:\n" +
-    "- Copy tour names, start times, guest counts, vehicles, temperatures, and wind speeds EXACTLY as given in the JSON.\n" +
-    "- Never mention a vehicle if it is 'unspecified', never mention guest count if it is 0, and never guess or invent any detail not in the JSON.\n" +
-    "- Give practical clothing/gear prep: suggest goggles/extra gloves if cold (<= -3°C) or windy (>= 8 m/s); suggest waterproof shell ONLY if totalPrecipMm >= 1.0 and maxTempC >= 0°C.\n" +
+    "Style & accuracy rules:\n" +
+    "- Sound human and practical — NEVER mention the date string, NEVER say 'on tour duty', NEVER read raw labels like 'min temp', 'max wind', or '0 mm precipitation'.\n" +
+    "- Round temperatures to whole °C (e.g. 'around 0°C', '-9°C', '-4° to -1°C'). Say 'calm and dry' or 'dry' when precipitation is 0 and wind < 4 m/s.\n" +
+    "- Keep start time, guest count, and vehicle exact. Skip vehicle if 'unspecified' and skip guest count if 0.\n" +
+    "- ALWAYS give 1 practical gear or trail tip matching the weather & tour type (e.g. cold/windy -> goggles & extra gloves; mild ~0°C -> lighter breathable layers & watch for icy/sticky snow; wet above 0°C -> waterproof shell; calm & cold -> warm midlayer & spare gloves).\n" +
     "- Mention Kvaløya bridge gusts ONLY if >= 18 m/s on a mountain trip, and avalanche danger ONLY if >= 3.\n" +
-    "- Summarize any useful personal detail from cellComments or cellNote (e.g. dietary needs, ski sizes, pickup info, extra gear).";
+    "- If cellComments, cellNote, or guideNotesColumnL has useful info (sizes, dietary, pickup, extra gear), include it naturally.\n\n" +
+    "Good examples:\n" +
+    "- 'Morning Heli! You have Ski trip morning at 09:00 with 8 guests. Around 0°C, calm and dry on Tromsøya — dress in lighter breathable layers and watch for icy spots on the tracks.'\n" +
+    "- 'Morning Michal! Hill Hike at 09:30 with 6 guests (Car 3). Around -9°C and windy on Kvaløya — pack goggles and extra gloves. Note on cell: 2 vegetarian guests.'";
 
   var modelsToTry = GEMINI_MODELS.slice();
   var triedAutoDiscover = false;
@@ -3040,7 +3043,7 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
         ":generateContent?key=" +
         encodeURIComponent(apiKey);
       var genConfig = {
-        temperature: 0.2,
+        temperature: 0.3,
         maxOutputTokens: 1024,
         thinkingConfig: { thinkingBudget: 0 }
       };
@@ -3104,16 +3107,12 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
           Logger.log("Gemini " + modelName + " truncated output: " + cleanMsg);
           continue;
         }
-        var title =
-          guideState.tours.length > 0
-            ? "Morning Briefing · " + guideState.tours[0].tourName
-            : "Morning Briefing";
         return {
           dateIso: dateIso,
           initials: String(subscriber.initials || "").trim().toUpperCase(),
           source: "ai",
           model: modelName,
-          title: title,
+          title: "Morning Briefing",
           message: cleanMsg,
           highlights: v2BuildBriefingHighlights(guideState, env),
           generatedAt: new Date().toISOString()
