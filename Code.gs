@@ -2480,7 +2480,7 @@ var MORNING_BRIEFING_SENT_PROP_KEY = "MORNING_BRIEFING_SENT_V1";
 var SCHEDULE_SNAPSHOT_PROP_KEY = "SCHEDULE_SNAPSHOT_V1";
 var ENABLE_SCHEDULE_CHANGE_PUSH = false;
 var GEMINI_API_KEY_PROP = "GEMINI_API_KEY";
-var GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash"];
+var GEMINI_MODELS = ["gemini-3.8-flash", "gemini-flash-latest", "gemini-2.5-flash"];
 var MET_BRIEFING_UA = "TOGuides/2.0.0 (https://to-guides.pages.dev; guide@tromsooutdoor.no)";
 
 function v2ClassifyCellBg(hexRaw) {
@@ -2987,9 +2987,12 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
     "- Mention Kvaløya bridge gusts ONLY if >= 18 m/s on a mountain trip, and avalanche danger ONLY if >= 3.\n" +
     "- Summarize any useful personal detail from cellComments or cellNote (e.g. dietary needs, ski sizes, pickup info, extra gear).";
 
-  for (var m = 0; m < GEMINI_MODELS.length; m++) {
+  var modelsToTry = GEMINI_MODELS.slice();
+  var triedAutoDiscover = false;
+
+  for (var m = 0; m < modelsToTry.length; m++) {
     try {
-      var modelName = GEMINI_MODELS[m];
+      var modelName = modelsToTry[m];
       var endpoint =
         "https://generativelanguage.googleapis.com/v1beta/models/" +
         modelName +
@@ -2997,7 +3000,7 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
         encodeURIComponent(apiKey);
       var genConfig = {
         temperature: 0.2,
-        maxOutputTokens: 350
+        maxOutputTokens: 1024
       };
       if (modelName.indexOf("2.5") !== -1) {
         genConfig.thinkingConfig = { thinkingBudget: 0 };
@@ -3014,6 +3017,15 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
       var code = res.getResponseCode();
       if (code !== 200) {
         Logger.log("Gemini " + modelName + " HTTP " + code + ": " + String(res.getContentText("UTF-8") || "").slice(0, 180));
+        if (code === 404 && !triedAutoDiscover && m === modelsToTry.length - 1) {
+          triedAutoDiscover = true;
+          var discovered = v2DiscoverGeminiFlashModels(apiKey);
+          for (var d = 0; d < discovered.length; d++) {
+            if (modelsToTry.indexOf(discovered[d]) === -1) {
+              modelsToTry.push(discovered[d]);
+            }
+          }
+        }
         continue;
       }
       var parsed = JSON.parse(res.getContentText("UTF-8"));
@@ -3054,10 +3066,52 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
         };
       }
     } catch (gemErr) {
-      Logger.log("Gemini " + GEMINI_MODELS[m] + " error: " + gemErr);
+      Logger.log("Gemini " + modelsToTry[m] + " error: " + gemErr);
     }
   }
   return null;
+}
+
+function v2DiscoverGeminiFlashModels(apiKey) {
+  var cacheKey = "gemini_flash_models_v1";
+  var cache = CacheService.getScriptCache();
+  try {
+    var cached = cache.get(cacheKey);
+    if (cached) return JSON.parse(cached);
+  } catch (e) {}
+
+  var found = [];
+  try {
+    var res = UrlFetchApp.fetch(
+      "https://generativelanguage.googleapis.com/v1beta/models?key=" + encodeURIComponent(apiKey),
+      { muteHttpExceptions: true }
+    );
+    if (res.getResponseCode() === 200) {
+      var data = JSON.parse(res.getContentText("UTF-8"));
+      var models = (data && data.models) || [];
+      for (var i = 0; i < models.length; i++) {
+        var mod = models[i];
+        var name = String((mod && mod.name) || "").replace(/^models\//, "");
+        var methods = (mod && mod.supportedGenerationMethods) || [];
+        if (
+          name.indexOf("gemini-") === 0 &&
+          name.indexOf("flash") !== -1 &&
+          name.indexOf("image") === -1 &&
+          name.indexOf("tts") === -1 &&
+          name.indexOf("audio") === -1 &&
+          methods.indexOf("generateContent") !== -1
+        ) {
+          found.push(name);
+        }
+      }
+      found.sort().reverse();
+      found = found.slice(0, 4);
+      if (found.length > 0) {
+        try { cache.put(cacheKey, JSON.stringify(found), 21600); } catch (e) {}
+      }
+    }
+  } catch (err) {}
+  return found;
 }
 
 function v2GenerateMorningBriefingForGuide(guideState, env, dateIso, subscriber) {
