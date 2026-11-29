@@ -8,7 +8,7 @@ module.exports = {
   expo: {
     name: "TO Guides",
     slug: "arctic-snowshoe-guide",
-    version: "1.8.0",
+    version: "2.0.0",
     orientation: "portrait",
     userInterfaceStyle: "dark",
     backgroundColor: "#0B0D10",
@@ -21,7 +21,7 @@ module.exports = {
     },
     android: {
       package: "com.toguides.app",
-      versionCode: 13,
+      versionCode: 14,
       ...(hasGoogleServices ? { googleServicesFile: "./google-services.json" } : {}),
       adaptiveIcon: {
         foregroundImage: "./assets/adaptive-icon.png",

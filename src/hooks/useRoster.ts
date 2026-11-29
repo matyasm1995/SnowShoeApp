@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { loadJson, saveJson } from '../services/persistence';
+import { syncSharedRosterWithServer } from '../services/sharedRosterService';
+import { mergeSharedGuests, type SyncableGuest } from '../utils/rosterMerge';
 
-export interface Guest {
+export interface Guest extends SyncableGuest {
   id: string;
   name: string;
   partySize: number;
@@ -13,17 +15,29 @@ export interface Guest {
   phone: string;
   bookingRef: string;
   checkedIn: boolean;
+  assignedGuide?: string;
+  updatedAt?: number;
+  deleted?: boolean;
 }
 
 export type NewGuestInput = Omit<
   Guest,
-  'id' | 'partySize' | 'phone' | 'bookingRef' | 'checkedIn'
+  'id' | 'partySize' | 'phone' | 'bookingRef' | 'checkedIn' | 'assignedGuide' | 'updatedAt' | 'deleted'
 > & {
   partySize?: number;
   phone?: string;
   bookingRef?: string;
   checkedIn?: boolean;
+  assignedGuide?: string;
 };
+
+export interface SharedRosterOptions {
+  sharedKey?: string | null;
+  sharedEnabled?: boolean;
+  guideInitials?: string;
+}
+
+export type SharedSyncStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'unsupported';
 
 function createId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -40,11 +54,36 @@ function normalizePartySize(size: number | undefined): number {
   return Math.max(1, Math.round(size));
 }
 
-export function useRoster(tourKey: string = 'default'): {
+function normalizeStoredGuest(g: Partial<Guest> & { id: string; name: string }): Guest {
+  return {
+    id: g.id,
+    name: g.name,
+    partySize: normalizePartySize(g.partySize),
+    bootSize: g.bootSize || '',
+    height: g.height || '',
+    weight: g.weight || '',
+    medicalNotes: g.medicalNotes || '',
+    phone: g.phone || '',
+    bookingRef: g.bookingRef || '',
+    checkedIn: Boolean(g.checkedIn),
+    assignedGuide: g.assignedGuide || '',
+    updatedAt: typeof g.updatedAt === 'number' && Number.isFinite(g.updatedAt) ? g.updatedAt : 0,
+    deleted: Boolean(g.deleted),
+  };
+}
+
+export function useRoster(
+  tourKey: string = 'default',
+  sharedOptions?: SharedRosterOptions
+): {
   guests: Guest[];
   totalGuestsCount: number;
   checkedInCount: number;
   ready: boolean;
+  syncStatus: SharedSyncStatus;
+  lastSyncedAt: Date | null;
+  lastSyncedBy: string | null;
+  syncNow: () => Promise<void>;
   addGuest: (guest: NewGuestInput) => void;
   importGuests: (newGuests: NewGuestInput[]) => number;
   updateGuest: (id: string, patch: Partial<Omit<Guest, 'id'>>) => void;
@@ -52,32 +91,37 @@ export function useRoster(tourKey: string = 'default'): {
   removeGuest: (id: string) => void;
   clearRoster: () => void;
 } {
-  const [guests, setGuests] = useState<Guest[]>([]);
+  const [rawGuests, setRawGuests] = useState<Guest[]>([]);
   const [ready, setReady] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<SharedSyncStatus>('idle');
+  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
+  const [lastSyncedBy, setLastSyncedBy] = useState<string | null>(null);
+
+  const sharedKey = sharedOptions?.sharedKey ?? null;
+  const sharedEnabled = Boolean(sharedOptions?.sharedEnabled && sharedKey);
+  const guideInitials = (sharedOptions?.guideInitials || '').trim().toUpperCase();
 
   const storageKey = `roster:v4:${tourKey}`;
+  const rawGuestsRef = useRef<Guest[]>(rawGuests);
+  rawGuestsRef.current = rawGuests;
+  const localMutationSeqRef = useRef(0);
+  const syncInFlightRef = useRef(false);
+  const pendingResyncRef = useRef(false);
+  const activeKeyRef = useRef<string | null>(sharedKey);
+  activeKeyRef.current = sharedKey;
 
   useEffect(() => {
     let active = true;
     setReady(false);
+    setSyncStatus('idle');
+    setLastSyncedAt(null);
+    setLastSyncedBy(null);
     void loadJson<unknown>(storageKey).then((stored) => {
       if (!active) return;
       if (Array.isArray(stored)) {
-        const validated = stored.filter(isGuest).map((g) => ({
-          id: g.id,
-          name: g.name,
-          partySize: normalizePartySize(g.partySize),
-          bootSize: g.bootSize || '',
-          height: g.height || '',
-          weight: g.weight || '',
-          medicalNotes: g.medicalNotes || '',
-          phone: g.phone || '',
-          bookingRef: g.bookingRef || '',
-          checkedIn: Boolean(g.checkedIn),
-        }));
-        setGuests(validated);
+        setRawGuests(stored.filter(isGuest).map(normalizeStoredGuest));
       } else {
-        setGuests([]);
+        setRawGuests([]);
       }
       setReady(true);
     });
@@ -88,8 +132,80 @@ export function useRoster(tourKey: string = 'default'): {
 
   useEffect(() => {
     if (!ready) return;
-    void saveJson(storageKey, guests);
-  }, [guests, ready, storageKey]);
+    void saveJson(storageKey, rawGuests);
+  }, [rawGuests, ready, storageKey]);
+
+  const syncNow = useCallback(async () => {
+    if (!sharedEnabled || !sharedKey || !ready) return;
+    if (syncInFlightRef.current) {
+      pendingResyncRef.current = true;
+      return;
+    }
+
+    syncInFlightRef.current = true;
+    const targetKey = sharedKey;
+    const snapshot = rawGuestsRef.current;
+    setSyncStatus('syncing');
+
+    try {
+      const result = await syncSharedRosterWithServer({
+        sharedKey: targetKey,
+        guests: snapshot,
+        guideInitials,
+      });
+
+      if (activeKeyRef.current !== targetKey) return;
+
+      if (!result.supported) {
+        setSyncStatus('unsupported');
+        return;
+      }
+
+      const normalizedRemote = result.guests.filter(isGuest).map(normalizeStoredGuest);
+      setRawGuests((latestLocal) =>
+        mergeSharedGuests(latestLocal, normalizedRemote).map(normalizeStoredGuest)
+      );
+      setSyncStatus('synced');
+      setLastSyncedAt(result.updatedAt ? new Date(result.updatedAt) : new Date());
+      setLastSyncedBy(result.updatedBy || null);
+    } catch {
+      if (activeKeyRef.current === targetKey) {
+        setSyncStatus('offline');
+      }
+    } finally {
+      syncInFlightRef.current = false;
+      if (pendingResyncRef.current && activeKeyRef.current === targetKey) {
+        pendingResyncRef.current = false;
+        void syncNow();
+      }
+    }
+  }, [sharedEnabled, sharedKey, ready, guideInitials]);
+
+  // Initial sync + 20s background refresh while screen is open and shared mode is active
+  useEffect(() => {
+    if (!sharedEnabled || !sharedKey || !ready) return;
+    void syncNow();
+    const timer = setInterval(() => {
+      void syncNow();
+    }, 20000);
+    return () => clearInterval(timer);
+  }, [sharedEnabled, sharedKey, ready, syncNow]);
+
+  // Debounced sync after local mutations
+  const schedulePush = useCallback(() => {
+    if (!sharedEnabled || !sharedKey) return;
+    const seq = ++localMutationSeqRef.current;
+    setTimeout(() => {
+      if (localMutationSeqRef.current === seq) {
+        void syncNow();
+      }
+    }, 1100);
+  }, [sharedEnabled, sharedKey, syncNow]);
+
+  const guests = useMemo(
+    () => rawGuests.filter((g) => !g.deleted),
+    [rawGuests]
+  );
 
   const totalGuestsCount = useMemo(
     () => guests.reduce((sum, g) => sum + normalizePartySize(g.partySize), 0),
@@ -105,108 +221,162 @@ export function useRoster(tourKey: string = 'default'): {
     [guests]
   );
 
-  const addGuest = useCallback((guest: NewGuestInput) => {
-    const name = guest.name.trim();
-    if (!name) return;
-    setGuests((current) => [
-      {
-        id: createId(),
-        name,
-        partySize: normalizePartySize(guest.partySize),
-        bootSize: guest.bootSize.trim(),
-        height: guest.height.trim(),
-        weight: guest.weight.trim(),
-        medicalNotes: guest.medicalNotes.trim(),
-        phone: (guest.phone || '').trim(),
-        bookingRef: (guest.bookingRef || '').trim(),
-        checkedIn: Boolean(guest.checkedIn),
-      },
-      ...current,
-    ]);
-  }, []);
-
-  const importGuests = useCallback((incoming: NewGuestInput[]): number => {
-    let addedCount = 0;
-    setGuests((current) => {
-      const existingByName = new Map(
-        current.map((g, idx) => [g.name.toLowerCase().trim(), idx])
-      );
-      const next = [...current];
-      const toAdd: Guest[] = [];
-
-      for (const item of incoming) {
-        const cleanName = item.name.trim();
-        if (!cleanName) continue;
-        const key = cleanName.toLowerCase();
-        const existingIdx = existingByName.get(key);
-
-        if (existingIdx !== undefined) {
-          const prev = next[existingIdx]!;
-          next[existingIdx] = {
-            ...prev,
-            phone: prev.phone || (item.phone || '').trim(),
-            bookingRef: prev.bookingRef || (item.bookingRef || '').trim(),
-          };
-          continue;
-        }
-
-        existingByName.set(key, -1);
-        toAdd.push({
+  const addGuest = useCallback(
+    (guest: NewGuestInput) => {
+      const name = guest.name.trim();
+      if (!name) return;
+      const now = Date.now();
+      setRawGuests((current) => [
+        {
           id: createId(),
-          name: cleanName,
-          partySize: normalizePartySize(item.partySize),
-          bootSize: item.bootSize.trim(),
-          height: item.height.trim(),
-          weight: item.weight.trim(),
-          medicalNotes: item.medicalNotes.trim(),
-          phone: (item.phone || '').trim(),
-          bookingRef: (item.bookingRef || '').trim(),
-          checkedIn: Boolean(item.checkedIn),
-        });
-        addedCount++;
-      }
-      return [...toAdd, ...next];
-    });
-    return addedCount;
-  }, []);
+          name,
+          partySize: normalizePartySize(guest.partySize),
+          bootSize: guest.bootSize.trim(),
+          height: guest.height.trim(),
+          weight: guest.weight.trim(),
+          medicalNotes: guest.medicalNotes.trim(),
+          phone: (guest.phone || '').trim(),
+          bookingRef: (guest.bookingRef || '').trim(),
+          checkedIn: Boolean(guest.checkedIn),
+          assignedGuide: (guest.assignedGuide || '').trim(),
+          updatedAt: now,
+          deleted: false,
+        },
+        ...current,
+      ]);
+      schedulePush();
+    },
+    [schedulePush]
+  );
 
-  const updateGuest = useCallback((id: string, patch: Partial<Omit<Guest, 'id'>>) => {
-    setGuests((current) =>
-      current.map((guest) => {
-        if (guest.id !== id) return guest;
-        return {
-          ...guest,
-          ...patch,
-          partySize:
-            patch.partySize !== undefined
-              ? normalizePartySize(patch.partySize)
-              : guest.partySize,
-        };
-      })
-    );
-  }, []);
+  const importGuests = useCallback(
+    (incoming: NewGuestInput[]): number => {
+      let addedCount = 0;
+      const now = Date.now();
+      setRawGuests((current) => {
+        const existingByName = new Map(
+          current
+            .filter((g) => !g.deleted)
+            .map((g, idx) => [g.name.toLowerCase().trim(), current.indexOf(g)])
+        );
+        const next = [...current];
+        const toAdd: Guest[] = [];
 
-  const toggleCheckedIn = useCallback((id: string) => {
-    setGuests((current) =>
-      current.map((guest) =>
-        guest.id === id ? { ...guest, checkedIn: !guest.checkedIn } : guest
-      )
-    );
-  }, []);
+        for (const item of incoming) {
+          const cleanName = item.name.trim();
+          if (!cleanName) continue;
+          const key = cleanName.toLowerCase();
+          const existingIdx = existingByName.get(key);
 
-  const removeGuest = useCallback((id: string) => {
-    setGuests((current) => current.filter((guest) => guest.id !== id));
-  }, []);
+          if (existingIdx !== undefined && existingIdx >= 0) {
+            const prev = next[existingIdx]!;
+            next[existingIdx] = {
+              ...prev,
+              phone: prev.phone || (item.phone || '').trim(),
+              bookingRef: prev.bookingRef || (item.bookingRef || '').trim(),
+              updatedAt: now,
+              deleted: false,
+            };
+            continue;
+          }
+
+          existingByName.set(key, -1);
+          toAdd.push({
+            id: createId(),
+            name: cleanName,
+            partySize: normalizePartySize(item.partySize),
+            bootSize: item.bootSize.trim(),
+            height: item.height.trim(),
+            weight: item.weight.trim(),
+            medicalNotes: item.medicalNotes.trim(),
+            phone: (item.phone || '').trim(),
+            bookingRef: (item.bookingRef || '').trim(),
+            checkedIn: Boolean(item.checkedIn),
+            assignedGuide: (item.assignedGuide || '').trim(),
+            updatedAt: now,
+            deleted: false,
+          });
+          addedCount++;
+        }
+        return [...toAdd, ...next];
+      });
+      schedulePush();
+      return addedCount;
+    },
+    [schedulePush]
+  );
+
+  const updateGuest = useCallback(
+    (id: string, patch: Partial<Omit<Guest, 'id'>>) => {
+      const now = Date.now();
+      setRawGuests((current) =>
+        current.map((guest) => {
+          if (guest.id !== id) return guest;
+          return {
+            ...guest,
+            ...patch,
+            partySize:
+              patch.partySize !== undefined
+                ? normalizePartySize(patch.partySize)
+                : guest.partySize,
+            updatedAt: now,
+          };
+        })
+      );
+      schedulePush();
+    },
+    [schedulePush]
+  );
+
+  const toggleCheckedIn = useCallback(
+    (id: string) => {
+      const now = Date.now();
+      setRawGuests((current) =>
+        current.map((guest) =>
+          guest.id === id
+            ? { ...guest, checkedIn: !guest.checkedIn, updatedAt: now }
+            : guest
+        )
+      );
+      schedulePush();
+    },
+    [schedulePush]
+  );
+
+  const removeGuest = useCallback(
+    (id: string) => {
+      const now = Date.now();
+      setRawGuests((current) =>
+        sharedEnabled
+          ? current.map((guest) =>
+              guest.id === id ? { ...guest, deleted: true, updatedAt: now } : guest
+            )
+          : current.filter((guest) => guest.id !== id)
+      );
+      schedulePush();
+    },
+    [sharedEnabled, schedulePush]
+  );
 
   const clearRoster = useCallback(() => {
-    setGuests([]);
-  }, []);
+    const now = Date.now();
+    setRawGuests((current) =>
+      sharedEnabled
+        ? current.map((guest) => ({ ...guest, deleted: true, updatedAt: now }))
+        : []
+    );
+    schedulePush();
+  }, [sharedEnabled, schedulePush]);
 
   return {
     guests,
     totalGuestsCount,
     checkedInCount,
     ready,
+    syncStatus,
+    lastSyncedAt,
+    lastSyncedBy,
+    syncNow,
     addGuest,
     importGuests,
     updateGuest,

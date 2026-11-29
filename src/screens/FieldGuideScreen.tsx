@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react-native';
 
+import { CompanyManualView } from '../components/CompanyManualView';
 import { FIELD_GUIDE } from '../data/fieldGuide';
 import { loadJson, saveJson } from '../services/persistence';
 import { colors, sharedStyles, touchTarget } from '../theme';
@@ -64,6 +65,7 @@ function resolvePhotoSource(photo: PhotoEntry): ImageSourcePropType | null {
 }
 
 export function FieldGuideScreen() {
+  const [activeTab, setActiveTab] = useState<'field' | 'manual'>('field');
   const [cards, setCards] = useState<StoredGuideCard[]>(() => buildDefaultCards());
   const [hydrated, setHydrated] = useState(false);
   const [openId, setOpenId] = useState<string | null>(FIELD_GUIDE[0]?.id ?? null);
@@ -252,23 +254,70 @@ export function FieldGuideScreen() {
     : null;
 
   return (
-    <ScrollView style={sharedStyles.screen} contentContainerStyle={sharedStyles.content}>
-      <View style={styles.topRow}>
-        <Text style={[sharedStyles.secondary, { flex: 1 }]}>
-          Tap a photo to show guests full-screen (hides notes).
-        </Text>
+    <ScrollView
+      style={sharedStyles.screen}
+      contentContainerStyle={sharedStyles.content}
+      keyboardShouldPersistTaps="handled"
+    >
+      <View style={styles.modeSwitchRow}>
         <Pressable
-          onPress={() => setShowAddTopic((v) => !v)}
-          style={({ pressed }) => [styles.addTopicBtn, pressed && styles.pressed]}
+          accessibilityRole="button"
+          onPress={() => setActiveTab('field')}
+          style={({ pressed }) => [
+            styles.modeTab,
+            activeTab === 'field' && styles.modeTabActive,
+            pressed && styles.pressed,
+          ]}
         >
-          <Plus color={colors.background} size={16} />
-          <Text style={styles.addTopicBtnText}>New Topic</Text>
+          <Text
+            style={[
+              styles.modeTabText,
+              activeTab === 'field' && styles.modeTabTextActive,
+            ]}
+          >
+            Field Guide
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setActiveTab('manual')}
+          style={({ pressed }) => [
+            styles.modeTab,
+            activeTab === 'manual' && styles.modeTabActive,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text
+            style={[
+              styles.modeTabText,
+              activeTab === 'manual' && styles.modeTabTextActive,
+            ]}
+          >
+            Company Manual
+          </Text>
         </Pressable>
       </View>
 
-      {showAddTopic ? (
-        <View style={[sharedStyles.card, styles.addTopicCard]}>
-          <Text style={styles.formHeader}>ADD ANIMAL / TOPIC</Text>
+      {activeTab === 'manual' ? (
+        <CompanyManualView />
+      ) : (
+        <>
+          <View style={styles.topRow}>
+            <Text style={[sharedStyles.secondary, { flex: 1 }]}>
+              Tap a photo to show guests full-screen (hides notes).
+            </Text>
+            <Pressable
+              onPress={() => setShowAddTopic((v) => !v)}
+              style={({ pressed }) => [styles.addTopicBtn, pressed && styles.pressed]}
+            >
+              <Plus color={colors.background} size={16} />
+              <Text style={styles.addTopicBtnText}>New Topic</Text>
+            </Pressable>
+          </View>
+
+          {showAddTopic ? (
+            <View style={[sharedStyles.card, styles.addTopicCard]}>
+              <Text style={styles.formHeader}>ADD ANIMAL / TOPIC</Text>
           <TextInput
             value={newTopicTitle}
             onChangeText={setNewTopicTitle}
@@ -541,11 +590,41 @@ export function FieldGuideScreen() {
           ) : null}
         </View>
       </Modal>
+        </>
+      )}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
+  modeSwitchRow: {
+    flexDirection: 'row',
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 4,
+    gap: 6,
+  },
+  modeTab: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+  },
+  modeTabActive: {
+    backgroundColor: colors.accent,
+  },
+  modeTabText: {
+    color: colors.textSecondary,
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  modeTabTextActive: {
+    color: colors.background,
+  },
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -1,5 +1,8 @@
 var SPREADSHEET_ID = "1IIbTbdW2iXFpGfqyfWA1XspqtuNyXne0hloB9kRcCYE";
 var MANAGER_NOTES_SPREADSHEET_ID = "18KZNOcoEvqWNqSMBZq9tGvSkVGnE180Yd-yV8V7-TjY";
+var GUIDE_MANUAL_DOC_ID = "1WbaLe9Ef2cTMNu4jiQwp4hpajYmUgfOWACfNz5Ij8nM";
+var GUIDE_MANUAL_FALLBACK_DOC_ID = "1QwoCOJYnax4mo4Jtr-v6ocFb5ovDHE-vTBUk_-Lv-Kc";
+var SHARED_ROSTER_PREFIX = "ROSTER_V1_";
 var FORM_RESPONSE_URL =
   "https://docs.google.com/forms/d/e/1FAIpQLSet1ZR3f0FfgFLuB1IqgSPxjWaq72tMdtfks9EEpz__FYFeFA/formResponse";
 
@@ -47,6 +50,14 @@ function buildWindowDateSet(daysAhead) {
 function doGet(e) {
   try {
     var params = (e && e.parameter) ? e.parameter : {};
+    var action = String(params.action || "").trim();
+    if (action === "guideManual") {
+      return handleGetGuideManual(params);
+    }
+    if (action === "sharedRoster") {
+      return handleGetSharedRoster(params);
+    }
+
     var isCompactV2 = String(params.v || "") === "2";
     var isLite = isCompactV2 && String(params.lite || "") === "1";
     var daysAhead = parseInt(params.days || "40", 10);
@@ -446,6 +457,9 @@ function doPost(e) {
     }
     if (body.action === "unregister_web_push") {
       return handleUnregisterWebPush(body);
+    }
+    if (body.action === "sync_shared_roster") {
+      return handleSyncSharedRoster(body);
     }
 
     var pairs = [
@@ -2037,4 +2051,369 @@ function setupPostTripReportTrigger() {
     .create();
   Logger.log("15-minute trigger created for checkAndSendPostTripWebNotifications.");
 }
+
+// ============================================================================
+// COMPANY GUIDE MANUAL SYNC (v2.0)
+// ============================================================================
+
+function fetchGuideManualRawText(docId) {
+  // 1. Prefer native Google Docs API when authorized
+  try {
+    var doc = DocumentApp.openById(docId);
+    var text = doc.getBody().getText();
+    if (text && text.trim().length > 100) {
+      return {
+        docId: docId,
+        title: doc.getName() || "Tromsø Outdoor Guide Manual",
+        rawText: text
+      };
+    }
+  } catch (docErr) {}
+
+  // 2. Fallback to public/link-shared plain text export
+  try {
+    var exportUrl = "https://docs.google.com/document/d/" + encodeURIComponent(docId) + "/export?format=txt";
+    var res = UrlFetchApp.fetch(exportUrl, {
+      followRedirects: true,
+      muteHttpExceptions: true
+    });
+    if (res.getResponseCode() === 200) {
+      var txt = res.getContentText("UTF-8");
+      if (txt && txt.trim().length > 100 && txt.indexOf("<!DOCTYPE html") === -1) {
+        return {
+          docId: docId,
+          title: "Tromsø Outdoor Guide Manual",
+          rawText: txt
+        };
+      }
+    }
+  } catch (fetchErr) {}
+
+  return null;
+}
+
+function handleGetGuideManual(params) {
+  var clientHash = String((params && params.hash) || "").trim();
+  var cacheKey = "guide_manual_payload_v1";
+  var cache = CacheService.getScriptCache();
+
+  try {
+    var cached = cache.get(cacheKey);
+    if (cached) {
+      var cachedObj = JSON.parse(cached);
+      if (clientHash && cachedObj && cachedObj.hash === clientHash) {
+        return jsonOut({ status: "not_modified", hash: cachedObj.hash });
+      }
+      if (cachedObj && cachedObj.rawText) {
+        return jsonOut(cachedObj);
+      }
+    }
+  } catch (cacheReadErr) {}
+
+  var fetched =
+    fetchGuideManualRawText(GUIDE_MANUAL_DOC_ID) ||
+    fetchGuideManualRawText(GUIDE_MANUAL_FALLBACK_DOC_ID);
+
+  if (!fetched) {
+    return jsonOut({
+      status: "error",
+      message: "Unable to read Guide Manual Google Doc. Check doc sharing permissions."
+    });
+  }
+
+  var hash = computeMd5Hex(fetched.rawText);
+  if (clientHash && clientHash === hash) {
+    return jsonOut({ status: "not_modified", hash: hash });
+  }
+
+  var payload = {
+    status: "success",
+    format: "guide_manual",
+    title: fetched.title,
+    docId: fetched.docId,
+    updatedAt: new Date().toISOString(),
+    hash: hash,
+    rawText: fetched.rawText
+  };
+
+  try {
+    var serialized = JSON.stringify(payload);
+    if (serialized.length < 98000) {
+      cache.put(cacheKey, serialized, 21600); // 6 hours
+    }
+  } catch (cacheWriteErr) {}
+
+  return jsonOut(payload);
+}
+
+// ============================================================================
+// SHARED ROSTER FOR DOUBLE DEPARTURES (v2.0)
+// ============================================================================
+
+function sanitizeSharedRosterKey(rawKey) {
+  return String(rawKey || "")
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, "_")
+    .slice(0, 80);
+}
+
+function normalizeSharedGuestName(name) {
+  return String(name || "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function normalizeSharedGuestObj(g) {
+  if (!g || typeof g !== "object") return null;
+  var id = String(g.id || "").trim();
+  var name = String(g.name || "").trim();
+  if (!id || !name) return null;
+  var partySize = parseInt(g.partySize, 10);
+  if (!isFinite(partySize) || partySize < 1) partySize = 1;
+  var updatedAt = Number(g.updatedAt);
+  if (!isFinite(updatedAt) || updatedAt < 0) updatedAt = 0;
+
+  return {
+    id: id,
+    name: name,
+    partySize: partySize,
+    bootSize: String(g.bootSize || "").trim(),
+    height: String(g.height || "").trim(),
+    weight: String(g.weight || "").trim(),
+    medicalNotes: String(g.medicalNotes || "").trim(),
+    phone: String(g.phone || "").trim(),
+    bookingRef: String(g.bookingRef || "").trim(),
+    checkedIn: Boolean(g.checkedIn),
+    assignedGuide: String(g.assignedGuide || "").trim(),
+    updatedAt: updatedAt,
+    deleted: Boolean(g.deleted)
+  };
+}
+
+function compactGuestForStorage(g) {
+  var out = {
+    id: g.id,
+    name: g.name,
+    partySize: g.partySize || 1,
+    checkedIn: Boolean(g.checkedIn),
+    updatedAt: g.updatedAt || 0
+  };
+  if (g.bootSize) out.bootSize = g.bootSize;
+  if (g.height) out.height = g.height;
+  if (g.weight) out.weight = g.weight;
+  if (g.medicalNotes) out.medicalNotes = g.medicalNotes;
+  if (g.phone) out.phone = g.phone;
+  if (g.bookingRef) out.bookingRef = g.bookingRef;
+  if (g.assignedGuide) out.assignedGuide = g.assignedGuide;
+  if (g.deleted) out.deleted = true;
+  return out;
+}
+
+function pickNewerSharedGuest(a, b) {
+  var aTs = a.updatedAt || 0;
+  var bTs = b.updatedAt || 0;
+  var winner = bTs > aTs ? b : a;
+  var loser = bTs > aTs ? a : b;
+
+  if (winner.deleted && bTs !== aTs) {
+    return {
+      id: winner.id,
+      name: winner.name,
+      partySize: winner.partySize || 1,
+      bootSize: "",
+      height: "",
+      weight: "",
+      medicalNotes: "",
+      phone: "",
+      bookingRef: "",
+      checkedIn: false,
+      assignedGuide: "",
+      updatedAt: Math.max(aTs, bTs),
+      deleted: true
+    };
+  }
+
+  return {
+    id: winner.id,
+    name: winner.name || loser.name,
+    partySize: winner.partySize || loser.partySize || 1,
+    bootSize: winner.bootSize || loser.bootSize || "",
+    height: winner.height || loser.height || "",
+    weight: winner.weight || loser.weight || "",
+    medicalNotes: winner.medicalNotes || loser.medicalNotes || "",
+    phone: winner.phone || loser.phone || "",
+    bookingRef: winner.bookingRef || loser.bookingRef || "",
+    checkedIn: Boolean(winner.checkedIn),
+    assignedGuide: winner.assignedGuide !== "" ? winner.assignedGuide : (loser.assignedGuide || ""),
+    updatedAt: Math.max(aTs, bTs),
+    deleted: Boolean(winner.deleted)
+  };
+}
+
+function mergeSharedRosterLists(existingList, incomingList) {
+  var byId = {};
+  var idByName = {};
+  var order = [];
+
+  function upsert(rawGuest) {
+    var g = normalizeSharedGuestObj(rawGuest);
+    if (!g) return;
+    var nameKey = normalizeSharedGuestName(g.name);
+    if (!nameKey) return;
+
+    if (byId[g.id]) {
+      byId[g.id] = pickNewerSharedGuest(byId[g.id], g);
+      idByName[nameKey] = g.id;
+      return;
+    }
+
+    var matchedId = idByName[nameKey];
+    if (matchedId && byId[matchedId]) {
+      var aligned = normalizeSharedGuestObj(g);
+      aligned.id = matchedId;
+      byId[matchedId] = pickNewerSharedGuest(byId[matchedId], aligned);
+      return;
+    }
+
+    byId[g.id] = g;
+    idByName[nameKey] = g.id;
+    order.push(g.id);
+  }
+
+  for (var i = 0; i < existingList.length; i++) upsert(existingList[i]);
+  for (var j = 0; j < incomingList.length; j++) upsert(incomingList[j]);
+
+  var result = [];
+  for (var k = 0; k < order.length; k++) {
+    result.push(byId[order[k]]);
+  }
+  return result;
+}
+
+function pruneOldSharedRosters(props) {
+  try {
+    var all = props.getProperties();
+    var keys = Object.keys(all);
+    var cutoffMs = Date.now() - 3 * 86400000;
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (k.indexOf(SHARED_ROSTER_PREFIX) !== 0) continue;
+      try {
+        var parsed = JSON.parse(all[k]);
+        var updatedMs = parsed && parsed.updatedAt ? new Date(parsed.updatedAt).getTime() : 0;
+        if (!updatedMs || updatedMs < cutoffMs) {
+          props.deleteProperty(k);
+        }
+      } catch (e) {
+        props.deleteProperty(k);
+      }
+    }
+  } catch (pruneErr) {}
+}
+
+function handleGetSharedRoster(params) {
+  var sharedKey = sanitizeSharedRosterKey(params && params.sharedKey);
+  if (!sharedKey) {
+    return jsonOut({ status: "error", message: "Missing sharedKey." });
+  }
+  var propKey = SHARED_ROSTER_PREFIX + sharedKey;
+  var raw = PropertiesService.getScriptProperties().getProperty(propKey);
+  if (!raw) {
+    return jsonOut({
+      status: "success",
+      format: "shared_roster",
+      sharedKey: sharedKey,
+      guests: [],
+      updatedAt: null,
+      updatedBy: null
+    });
+  }
+  try {
+    var record = JSON.parse(raw);
+    var guests = Array.isArray(record.guests) ? record.guests.map(normalizeSharedGuestObj).filter(Boolean) : [];
+    return jsonOut({
+      status: "success",
+      format: "shared_roster",
+      sharedKey: sharedKey,
+      guests: guests,
+      updatedAt: record.updatedAt || null,
+      updatedBy: record.updatedBy || null
+    });
+  } catch (e) {
+    return jsonOut({
+      status: "success",
+      format: "shared_roster",
+      sharedKey: sharedKey,
+      guests: [],
+      updatedAt: null,
+      updatedBy: null
+    });
+  }
+}
+
+function handleSyncSharedRoster(body) {
+  var sharedKey = sanitizeSharedRosterKey(body && body.sharedKey);
+  if (!sharedKey) {
+    return jsonOut({ status: "error", message: "Missing sharedKey." });
+  }
+  var guideInitials = String((body && body.guideInitials) || "").trim().toUpperCase().slice(0, 12);
+  var incomingGuests = Array.isArray(body && body.guests) ? body.guests : [];
+  var propKey = SHARED_ROSTER_PREFIX + sharedKey;
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var existingRecord = null;
+    var rawExisting = props.getProperty(propKey);
+    if (rawExisting) {
+      try {
+        existingRecord = JSON.parse(rawExisting);
+      } catch (parseErr) {
+        existingRecord = null;
+      }
+    }
+
+    var existingGuests =
+      existingRecord && Array.isArray(existingRecord.guests) ? existingRecord.guests : [];
+    var merged = mergeSharedRosterLists(existingGuests, incomingGuests);
+
+    var nowIso = new Date().toISOString();
+    var compactGuests = merged.map(compactGuestForStorage);
+    var prevUpdatedBy = existingRecord && existingRecord.updatedBy ? existingRecord.updatedBy : null;
+    var hasChanges =
+      JSON.stringify(existingGuests.map(compactGuestForStorage)) !== JSON.stringify(compactGuests);
+    var updatedBy = hasChanges ? (guideInitials || prevUpdatedBy) : prevUpdatedBy;
+    var updatedAt = hasChanges ? nowIso : (existingRecord && existingRecord.updatedAt ? existingRecord.updatedAt : nowIso);
+
+    if (hasChanges || !existingRecord) {
+      var recordToSave = {
+        sharedKey: sharedKey,
+        updatedAt: updatedAt,
+        updatedBy: updatedBy,
+        guests: compactGuests
+      };
+      var serialized = JSON.stringify(recordToSave);
+      if (serialized.length < 8800) {
+        props.setProperty(propKey, serialized);
+      } else {
+        // Fallback: drop older deleted tombstones if roster is very large
+        var trimmed = compactGuests.filter(function(g) { return !g.deleted; });
+        recordToSave.guests = trimmed;
+        props.setProperty(propKey, JSON.stringify(recordToSave));
+      }
+      pruneOldSharedRosters(props);
+    }
+
+    return jsonOut({
+      status: "success",
+      format: "shared_roster",
+      sharedKey: sharedKey,
+      guests: merged,
+      updatedAt: updatedAt,
+      updatedBy: updatedBy
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 

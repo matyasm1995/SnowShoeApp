@@ -1,0 +1,127 @@
+export interface SyncableGuest {
+  id: string;
+  name: string;
+  partySize: number;
+  bootSize: string;
+  height: string;
+  weight: string;
+  medicalNotes: string;
+  phone: string;
+  bookingRef: string;
+  checkedIn: boolean;
+  assignedGuide?: string;
+  updatedAt?: number;
+  deleted?: boolean;
+}
+
+function slugPart(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/ø/g, 'o')
+    .replace(/æ/g, 'ae')
+    .replace(/å/g, 'a')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 32);
+}
+
+/**
+ * Deterministic key shared identically across all guides assigned to the same
+ * departure date, tour, and start time.
+ */
+export function buildSharedRosterKey(
+  dayKey: string,
+  assignment: {
+    tourName: string;
+    startTimeLabel: string | null;
+    sheetColumnHeader: string;
+  }
+): string {
+  const tourSlug = slugPart(assignment.tourName || assignment.sheetColumnHeader || 'tour');
+  const timeSlug = slugPart(assignment.startTimeLabel || assignment.sheetColumnHeader || 'main');
+  return `${dayKey}__${tourSlug}__${timeSlug}`;
+}
+
+function normalizeGuestNameKey(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function pickNewerGuest(a: SyncableGuest, b: SyncableGuest): SyncableGuest {
+  const aTs = typeof a.updatedAt === 'number' && Number.isFinite(a.updatedAt) ? a.updatedAt : 0;
+  const bTs = typeof b.updatedAt === 'number' && Number.isFinite(b.updatedAt) ? b.updatedAt : 0;
+
+  const winner = bTs > aTs ? b : a;
+  const loser = bTs > aTs ? a : b;
+
+  // If winner is explicitly deleted and newer, honor deletion tombstone
+  if (winner.deleted && bTs !== aTs) {
+    return { ...winner, updatedAt: Math.max(aTs, bTs) };
+  }
+
+  return {
+    id: winner.id,
+    name: winner.name || loser.name,
+    partySize: winner.partySize || loser.partySize || 1,
+    bootSize: winner.bootSize || loser.bootSize || '',
+    height: winner.height || loser.height || '',
+    weight: winner.weight || loser.weight || '',
+    medicalNotes: winner.medicalNotes || loser.medicalNotes || '',
+    phone: winner.phone || loser.phone || '',
+    bookingRef: winner.bookingRef || loser.bookingRef || '',
+    checkedIn: winner.checkedIn,
+    assignedGuide: winner.assignedGuide !== undefined ? winner.assignedGuide : loser.assignedGuide || '',
+    updatedAt: Math.max(aTs, bTs),
+    deleted: Boolean(winner.deleted),
+  };
+}
+
+/**
+ * Conflict-safe CRDT-style per-guest merge between local and remote rosters.
+ * Matches by ID first, then deduplicates by normalized guest name in case
+ * two guides imported the same iTicket manifest independently.
+ */
+export function mergeSharedGuests(
+  local: SyncableGuest[],
+  remote: SyncableGuest[]
+): SyncableGuest[] {
+  const byId = new Map<string, SyncableGuest>();
+  const idByName = new Map<string, string>();
+
+  const upsert = (guest: SyncableGuest) => {
+    const cleanName = normalizeGuestNameKey(guest.name || '');
+    if (!cleanName) return;
+
+    const existingById = byId.get(guest.id);
+    if (existingById) {
+      const merged = pickNewerGuest(existingById, guest);
+      byId.set(merged.id, merged);
+      idByName.set(cleanName, merged.id);
+      return;
+    }
+
+    const matchedId = idByName.get(cleanName);
+    if (matchedId && byId.has(matchedId)) {
+      const existing = byId.get(matchedId)!;
+      // Preserve canonical existing ID so both phones converge on the same ID
+      const merged = pickNewerGuest(existing, { ...guest, id: existing.id });
+      byId.set(existing.id, merged);
+      return;
+    }
+
+    byId.set(guest.id, {
+      ...guest,
+      assignedGuide: guest.assignedGuide || '',
+      updatedAt: guest.updatedAt ?? 0,
+      deleted: Boolean(guest.deleted),
+    });
+    idByName.set(cleanName, guest.id);
+  };
+
+  // Remote first so server IDs act as canonical tie-breakers when names collide
+  for (const g of remote) upsert(g);
+  for (const g of local) upsert(g);
+
+  return Array.from(byId.values());
+}

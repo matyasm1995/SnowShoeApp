@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Linking,
@@ -25,7 +26,9 @@ import {
   Minus,
   Phone,
   Plus,
+  RefreshCw,
   RotateCcw,
+  Share2,
   Trash2,
   Upload,
   Users,
@@ -37,12 +40,14 @@ import { useActiveTour } from '../context/ActiveTourContext';
 import { useRoster } from '../hooks/useRoster';
 import { colors, sharedStyles, touchTarget } from '../theme';
 import { parseGuestsFromCommentBlocks } from '../utils/commentParser';
+import { formatClock, osloDateKey } from '../utils/format';
 import {
   parseIticketManifestXlsx,
   parseIticketPastedText,
   type ManifestGuest,
   type ManifestTourSheet,
 } from '../utils/iticketManifestParser';
+import { buildSharedRosterKey } from '../utils/rosterMerge';
 import { calculateClassicSkiSizing } from '../utils/skiSizing';
 
 function showFeedback(title: string, message: string) {
@@ -55,6 +60,7 @@ function showFeedback(title: string, message: string) {
 
 export function RosterScreen() {
   const {
+    profile,
     assignments,
     selectedAssignmentIdx,
     activeAssignment,
@@ -72,7 +78,33 @@ export function RosterScreen() {
       activeAssignment.tourName.toLowerCase().includes('ski')
     : activeRoute.category === 'ski';
 
-  const roster = useRoster(tourKey);
+  const dayKey = useMemo(() => osloDateKey(selectedDate), [selectedDate]);
+  const coGuides = useMemo(
+    () => (activeAssignment?.assignedGuides ?? []).filter(Boolean),
+    [activeAssignment]
+  );
+  const isDoubleDeparture = coGuides.length > 1;
+  const sharedKey = useMemo(
+    () => (activeAssignment ? buildSharedRosterKey(dayKey, activeAssignment) : null),
+    [activeAssignment, dayKey]
+  );
+
+  const [shareOverrides, setShareOverrides] = useState<Record<string, boolean>>({});
+  const [guideFilter, setGuideFilter] = useState<string>('all');
+
+  useEffect(() => {
+    setGuideFilter('all');
+  }, [tourKey]);
+
+  const sharedEnabled = Boolean(
+    sharedKey && (shareOverrides[sharedKey] ?? isDoubleDeparture)
+  );
+
+  const roster = useRoster(tourKey, {
+    sharedKey,
+    sharedEnabled,
+    guideInitials: profile.initials || profile.fullName,
+  });
 
   const [showAddForm, setShowAddForm] = useState(false);
   const [expandedGuestId, setExpandedGuestId] = useState<string | null>(null);
@@ -464,6 +496,73 @@ export function RosterScreen() {
           </View>
         ) : null}
 
+        {activeAssignment && (isDoubleDeparture || sharedEnabled) ? (
+          <View style={styles.sharedBar}>
+            <View style={styles.sharedBarLeft}>
+              <View style={styles.sharedTitleRow}>
+                <Share2 color={colors.accent} size={15} />
+                <Text style={styles.sharedBarTitle}>
+                  {isDoubleDeparture
+                    ? `Shared Departure · ${coGuides.join(' + ')}`
+                    : 'Shared Roster Active'}
+                </Text>
+              </View>
+              <Text style={styles.sharedBarSub}>
+                {roster.syncStatus === 'syncing'
+                  ? 'Syncing guest list…'
+                  : roster.syncStatus === 'synced'
+                    ? `Synced${roster.lastSyncedAt ? ` ${formatClock(roster.lastSyncedAt)}` : ''}${roster.lastSyncedBy ? ` · last edit ${roster.lastSyncedBy}` : ''}`
+                    : roster.syncStatus === 'offline'
+                      ? 'Offline · saved locally, will merge when back online'
+                      : roster.syncStatus === 'unsupported'
+                        ? 'Local only · deploy updated Code.gs to enable live sync'
+                        : sharedEnabled
+                          ? 'Ready to sync with co-guide'
+                          : 'Sharing paused (local only)'}
+              </Text>
+            </View>
+
+            <View style={styles.sharedBarActions}>
+              {sharedEnabled ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => void roster.syncNow()}
+                  disabled={roster.syncStatus === 'syncing'}
+                  style={({ pressed }) => [styles.sharedSyncBtn, pressed && styles.pressed]}
+                >
+                  {roster.syncStatus === 'syncing' ? (
+                    <ActivityIndicator color={colors.background} size="small" />
+                  ) : (
+                    <RefreshCw color={colors.background} size={14} />
+                  )}
+                  <Text style={styles.sharedSyncBtnText}>Sync</Text>
+                </Pressable>
+              ) : null}
+
+              {sharedKey ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() =>
+                    setShareOverrides((prev) => ({
+                      ...prev,
+                      [sharedKey]: !sharedEnabled,
+                    }))
+                  }
+                  style={({ pressed }) => [
+                    styles.sharedTogglePill,
+                    !sharedEnabled && styles.sharedTogglePillOff,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.sharedToggleText}>
+                    {sharedEnabled ? 'On' : 'Off'}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
+
         <View style={styles.rosterHeader}>
           <View style={styles.rosterCountRow}>
             <Users color={colors.accent} size={18} />
@@ -479,13 +578,69 @@ export function RosterScreen() {
               </View>
             ) : null}
           </View>
-          {roster.guests.length > 0 ? (
-            <Pressable onPress={handleClearAll} style={styles.resetBtn}>
-              <RotateCcw color={colors.textSecondary} size={14} />
-              <Text style={styles.resetText}>Reset</Text>
-            </Pressable>
-          ) : null}
+          <View style={styles.rosterHeaderRight}>
+            {activeAssignment && !isDoubleDeparture && !sharedEnabled && sharedKey ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() =>
+                  setShareOverrides((prev) => ({ ...prev, [sharedKey]: true }))
+                }
+                style={({ pressed }) => [styles.shareMiniBtn, pressed && styles.pressed]}
+              >
+                <Share2 color={colors.accentSoft} size={13} />
+                <Text style={styles.shareMiniText}>Share</Text>
+              </Pressable>
+            ) : null}
+            {roster.guests.length > 0 ? (
+              <Pressable onPress={handleClearAll} style={styles.resetBtn}>
+                <RotateCcw color={colors.textSecondary} size={14} />
+                <Text style={styles.resetText}>Reset</Text>
+              </Pressable>
+            ) : null}
+          </View>
         </View>
+
+        {isDoubleDeparture && roster.guests.length > 0 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.guideFilterRow}
+          >
+            {[
+              { id: 'all', label: `All (${roster.totalGuestsCount})` },
+              ...coGuides.map((gCode) => {
+                const paxSum = roster.guests
+                  .filter((g) => g.assignedGuide === gCode)
+                  .reduce((s, g) => s + (g.partySize || 1), 0);
+                return { id: gCode, label: `${gCode} (${paxSum})` };
+              }),
+              {
+                id: 'unassigned',
+                label: `Unassigned (${roster.guests
+                  .filter((g) => !g.assignedGuide)
+                  .reduce((s, g) => s + (g.partySize || 1), 0)})`,
+              },
+            ].map((chip) => {
+              const active = guideFilter === chip.id;
+              return (
+                <Pressable
+                  key={chip.id}
+                  onPress={() => setGuideFilter(chip.id)}
+                  style={[styles.guideFilterPill, active && styles.guideFilterPillActive]}
+                >
+                  <Text
+                    style={[
+                      styles.guideFilterText,
+                      active && styles.guideFilterTextActive,
+                    ]}
+                  >
+                    {chip.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        ) : null}
 
         {sheetPaxMismatch ? (
           <View style={styles.mismatchBanner}>
@@ -502,7 +657,13 @@ export function RosterScreen() {
           </Text>
         ) : (
           <View style={styles.guestList}>
-            {roster.guests.map((guest, index) => {
+            {roster.guests
+              .filter((guest) => {
+                if (!isDoubleDeparture || guideFilter === 'all') return true;
+                if (guideFilter === 'unassigned') return !guest.assignedGuide;
+                return guest.assignedGuide === guideFilter;
+              })
+              .map((guest, index) => {
               const isExpanded = expandedGuestId === guest.id;
               const specs = [
                 guest.bookingRef,
@@ -560,6 +721,11 @@ export function RosterScreen() {
                               <Text style={styles.paxBadgeText}>{pax} pax</Text>
                             </View>
                           ) : null}
+                          {isDoubleDeparture && guest.assignedGuide ? (
+                            <View style={styles.guideTagBadge}>
+                              <Text style={styles.guideTagText}>{guest.assignedGuide}</Text>
+                            </View>
+                          ) : null}
                         </View>
                         <Text style={styles.guestSpecs} numberOfLines={1}>
                           {specs || 'Tap to add sizes or notes'}
@@ -609,6 +775,56 @@ export function RosterScreen() {
 
                   {isExpanded ? (
                     <View style={styles.expandedEdit}>
+                      {isDoubleDeparture ? (
+                        <View style={styles.assignGuideRow}>
+                          <Text style={styles.fieldLabel}>Group / Guide</Text>
+                          <View style={styles.assignGuidePills}>
+                            <Pressable
+                              onPress={() =>
+                                roster.updateGuest(guest.id, { assignedGuide: '' })
+                              }
+                              style={[
+                                styles.assignGuidePill,
+                                !guest.assignedGuide && styles.assignGuidePillActive,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.assignGuidePillText,
+                                  !guest.assignedGuide && styles.assignGuidePillTextActive,
+                                ]}
+                              >
+                                Any
+                              </Text>
+                            </Pressable>
+                            {coGuides.map((gCode) => {
+                              const active = guest.assignedGuide === gCode;
+                              return (
+                                <Pressable
+                                  key={gCode}
+                                  onPress={() =>
+                                    roster.updateGuest(guest.id, { assignedGuide: gCode })
+                                  }
+                                  style={[
+                                    styles.assignGuidePill,
+                                    active && styles.assignGuidePillActive,
+                                  ]}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.assignGuidePillText,
+                                      active && styles.assignGuidePillTextActive,
+                                    ]}
+                                  >
+                                    {gCode}
+                                  </Text>
+                                </Pressable>
+                              );
+                            })}
+                          </View>
+                        </View>
+                      ) : null}
+
                       <View style={styles.expandedPaxRow}>
                         <Text style={styles.fieldLabel}>Party Size (Persons)</Text>
                         <View style={styles.stepperBox}>
@@ -1202,5 +1418,108 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   matchPillText: { color: colors.background, fontSize: 10, fontWeight: '900' },
+  sharedBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    backgroundColor: colors.accentDarkBg,
+    borderColor: colors.accent,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  sharedBarLeft: { flex: 1, gap: 2 },
+  sharedTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  sharedBarTitle: { color: colors.accentSoft, fontSize: 13, fontWeight: '800' },
+  sharedBarSub: { color: colors.textSecondary, fontSize: 11, fontWeight: '600' },
+  sharedBarActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  sharedSyncBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: colors.accent,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    minHeight: 34,
+  },
+  sharedSyncBtnText: { color: colors.background, fontSize: 12, fontWeight: '800' },
+  sharedTogglePill: {
+    backgroundColor: '#064E3B',
+    borderColor: colors.success,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    minHeight: 34,
+    justifyContent: 'center',
+  },
+  sharedTogglePillOff: {
+    backgroundColor: '#18181B',
+    borderColor: colors.border,
+  },
+  sharedToggleText: { color: colors.text, fontSize: 11, fontWeight: '800' },
+  rosterHeaderRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  shareMiniBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.accentDarkBg,
+    borderColor: colors.accent,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  shareMiniText: { color: colors.accentSoft, fontSize: 11, fontWeight: '800' },
+  guideFilterRow: { gap: 6, paddingVertical: 2 },
+  guideFilterPill: {
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  guideFilterPillActive: {
+    backgroundColor: colors.accentDarkBg,
+    borderColor: colors.accent,
+  },
+  guideFilterText: { color: colors.textSecondary, fontSize: 12, fontWeight: '700' },
+  guideFilterTextActive: { color: colors.accentSoft, fontWeight: '800' },
+  guideTagBadge: {
+    backgroundColor: colors.accentDarkBg,
+    borderColor: colors.accent,
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+  },
+  guideTagText: { color: colors.accentSoft, fontSize: 10, fontWeight: '900' },
+  assignGuideRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  assignGuidePills: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  assignGuidePill: {
+    backgroundColor: '#09090B',
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    minHeight: 34,
+    justifyContent: 'center',
+  },
+  assignGuidePillActive: {
+    backgroundColor: colors.accent,
+    borderColor: colors.accent,
+  },
+  assignGuidePillText: { color: colors.text, fontSize: 12, fontWeight: '800' },
+  assignGuidePillTextActive: { color: colors.background },
   pressed: { opacity: 0.75 },
 });
