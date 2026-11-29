@@ -13,6 +13,8 @@ import {
   View,
 } from 'react-native';
 import {
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   FileWarning,
   MapPin,
@@ -20,12 +22,13 @@ import {
   Phone,
   RefreshCw,
   ShieldAlert,
+  Ship,
 } from 'lucide-react-native';
 
 import { CONFIG } from '../config';
 import { useActiveTour } from '../context/ActiveTourContext';
 import { useTracking } from '../context/TrackingContext';
-import { ASSIST_STEPS, CORE_CONTACTS } from '../data/contacts';
+import { ASSIST_STEPS, CORE_CONTACTS, SHIP_CONTACTS } from '../data/contacts';
 import { colors, sharedStyles, touchTarget } from '../theme';
 import {
   buildGoogleMapsPinUrl,
@@ -78,6 +81,7 @@ export function EmergencyHelpScreen() {
   const [selectedSmsTargetId, setSelectedSmsTargetId] = useState<
     (typeof OFFICE_SMS_TARGETS)[number]['id']
   >('office');
+  const [showShips, setShowShips] = useState(false);
   const [coords, setCoords] = useState<{
     lat: number;
     lon: number;
@@ -515,6 +519,87 @@ export function EmergencyHelpScreen() {
           </View>
         ))}
       </View>
+
+      {/* 6. Cruise & Coastal Boats (Offline) */}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: showShips }}
+        onPress={() => setShowShips((v) => !v)}
+        style={({ pressed }) => [touchTarget, styles.shipsToggleHeader, pressed && styles.pressed]}
+      >
+        <Ship color={colors.ice} size={20} />
+        <View style={styles.shipsToggleCopy}>
+          <Text style={styles.shipsToggleTitle}>
+            Cruise Boats ({SHIP_CONTACTS.length})
+          </Text>
+          <Text style={styles.shipsToggleSub}>
+            Havila & Hurtigruten offline phone numbers
+          </Text>
+        </View>
+        {showShips ? (
+          <ChevronUp color={colors.accent} size={22} />
+        ) : (
+          <ChevronDown color={colors.textSecondary} size={22} />
+        )}
+      </Pressable>
+
+      {showShips ? (
+        <View style={styles.contactsList}>
+          <Text style={styles.shipGroupLabel}>HAVILA</Text>
+          {SHIP_CONTACTS.filter((s) => s.category === 'havila').map((ship) => (
+            <View key={ship.id} style={styles.contactCard}>
+              <View style={styles.contactCopy}>
+                <Text style={styles.contactName}>{ship.name}</Text>
+                <Text style={styles.contactSub}>
+                  Shorex: {ship.phone}
+                  {ship.secondaryPhone
+                    ? ` · ${ship.secondaryLabel ?? 'Alt'}: ${ship.secondaryPhone}`
+                    : ''}
+                </Text>
+              </View>
+              <View style={styles.shipCallGroup}>
+                <Pressable
+                  onPress={() => void dial(ship.phone)}
+                  style={({ pressed }) => [touchTarget, styles.dialBtn, pressed && styles.pressed]}
+                >
+                  <Phone color={colors.background} size={16} />
+                  <Text style={styles.dialBtnText}>Call</Text>
+                </Pressable>
+                {ship.secondaryPhone ? (
+                  <Pressable
+                    onPress={() => void dial(ship.secondaryPhone!)}
+                    style={({ pressed }) => [
+                      styles.secondaryDialBtn,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={styles.secondaryDialText}>
+                      {ship.secondaryLabel ?? 'Rec.'}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+          ))}
+
+          <Text style={[styles.shipGroupLabel, { marginTop: 6 }]}>HURTIGRUTEN</Text>
+          {SHIP_CONTACTS.filter((s) => s.category === 'hurtigruten').map((ship) => (
+            <View key={ship.id} style={styles.contactCard}>
+              <View style={styles.contactCopy}>
+                <Text style={styles.contactName}>{ship.name}</Text>
+                <Text style={styles.contactSub}>{ship.phone}</Text>
+              </View>
+              <Pressable
+                onPress={() => void dial(ship.phone)}
+                style={({ pressed }) => [touchTarget, styles.dialBtn, pressed && styles.pressed]}
+              >
+                <Phone color={colors.background} size={16} />
+                <Text style={styles.dialBtnText}>Call</Text>
+              </Pressable>
+            </View>
+          ))}
+        </View>
+      ) : null}
     </ScrollView>
   );
 }
@@ -708,5 +793,44 @@ const styles = StyleSheet.create({
   accidentFormCopy: { flex: 1, gap: 2 },
   accidentFormTitle: { color: colors.warning, fontSize: 15, fontWeight: '800' },
   accidentFormSub: { color: colors.textSecondary, fontSize: 12, lineHeight: 16 },
+  shipsToggleHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginTop: 6,
+  },
+  shipsToggleCopy: { flex: 1, gap: 2 },
+  shipsToggleTitle: { color: colors.text, fontSize: 16, fontWeight: '800' },
+  shipsToggleSub: { color: colors.textSecondary, fontSize: 12, fontWeight: '600' },
+  shipGroupLabel: {
+    color: colors.ice,
+    fontSize: 11,
+    fontWeight: '900',
+    letterSpacing: 0.6,
+    marginLeft: 4,
+    marginTop: 2,
+  },
+  shipCallGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  secondaryDialBtn: {
+    backgroundColor: '#09090B',
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    minHeight: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  secondaryDialText: { color: colors.ice, fontSize: 12, fontWeight: '800' },
   pressed: { opacity: 0.78 },
 });
