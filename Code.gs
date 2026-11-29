@@ -2964,50 +2964,58 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
   });
 
   var prompt =
-    "You are a concise, practical outdoor operations assistant for Tromsø Outdoor guides in Arctic Norway.\n" +
-    "Write a friendly morning briefing message (2 to 3 short sentences, max 290 characters total, plain text with NO markdown, NO asterisks, NO bullet points) based strictly on this JSON:\n" +
+    "You are a factual, concise outdoor operations assistant for Tromsø Outdoor guides in Arctic Norway.\n" +
+    "Write a friendly morning briefing message (2 to 3 short sentences, max 290 characters total, plain text with NO markdown, NO asterisks, NO bullet points) using ONLY the facts in this JSON:\n" +
     contextJson + "\n\n" +
-    "Rules:\n" +
-    "- State today's trip(s), start time, guest count, and vehicle if known.\n" +
-    "- Give practical gear/weather prep from temperature, wind, and precipitation (e.g. goggles, extra gloves, waterproof shell).\n" +
-    "- Mention Kvaløya bridge gusts only if >= 18 m/s on a mountain trip, and avalanche level only if >= 3.\n" +
-    "- Highlight any important personal detail from cellComments or cellNote (e.g. dietary needs, ski sizes, special pickup, extra gear).\n" +
-    "- Do not invent any facts not present in the JSON.";
+    "Strict accuracy rules:\n" +
+    "- Copy tour names, start times, guest counts, vehicles, temperatures, and wind speeds EXACTLY as given in the JSON.\n" +
+    "- Never mention a vehicle if it is 'unspecified', never mention guest count if it is 0, and never guess or invent any detail not in the JSON.\n" +
+    "- Give practical clothing/gear prep based on the weather numbers (e.g. goggles and extra gloves when cold/windy, waterproof shell if wet above 0°C).\n" +
+    "- Mention Kvaløya bridge gusts ONLY if >= 18 m/s on a mountain trip, and avalanche danger ONLY if >= 3.\n" +
+    "- Summarize any useful personal detail from cellComments or cellNote (e.g. dietary needs, ski sizes, pickup info, extra gear).";
 
   for (var m = 0; m < GEMINI_MODELS.length; m++) {
     try {
+      var modelName = GEMINI_MODELS[m];
       var endpoint =
         "https://generativelanguage.googleapis.com/v1beta/models/" +
-        GEMINI_MODELS[m] +
+        modelName +
         ":generateContent?key=" +
         encodeURIComponent(apiKey);
+      var genConfig = {
+        temperature: 0.2,
+        maxOutputTokens: 350
+      };
+      if (modelName.indexOf("2.5") !== -1) {
+        genConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
       var res = UrlFetchApp.fetch(endpoint, {
         method: "post",
         contentType: "application/json",
         payload: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.35,
-            maxOutputTokens: 200
-          }
+          generationConfig: genConfig
         }),
         muteHttpExceptions: true
       });
       if (res.getResponseCode() !== 200) continue;
       var parsed = JSON.parse(res.getContentText("UTF-8"));
-      var candidate =
-        parsed &&
-        parsed.candidates &&
-        parsed.candidates[0] &&
-        parsed.candidates[0].content &&
-        parsed.candidates[0].content.parts &&
-        parsed.candidates[0].content.parts[0] &&
-        parsed.candidates[0].content.parts[0].text;
+      var firstCand = parsed && parsed.candidates && parsed.candidates[0];
+      if (!firstCand || firstCand.finishReason === "MAX_TOKENS") continue;
+      var partsArr = (firstCand.content && firstCand.content.parts) || [];
+      var candidate = "";
+      for (var p = 0; p < partsArr.length; p++) {
+        if (partsArr[p] && !partsArr[p].thought && partsArr[p].text) {
+          candidate += partsArr[p].text;
+        }
+      }
       if (candidate && String(candidate).trim().length >= 25) {
         var cleanMsg = String(candidate)
           .replace(/[*_`#]+/g, "")
           .replace(/\s+/g, " ")
           .trim();
+        // Reject accidentally truncated output that doesn't end cleanly
+        if (!/[.!?"]$/.test(cleanMsg)) continue;
         var title =
           guideState.tours.length > 0
             ? "Morning Briefing · " + guideState.tours[0].tourName
