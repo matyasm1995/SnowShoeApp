@@ -16,6 +16,7 @@ import {
   AlertTriangle,
   Bell,
   BookOpen,
+  Bug,
   Building2,
   Check,
   ChevronRight,
@@ -23,6 +24,7 @@ import {
   Download,
 } from 'lucide-react-native';
 
+import { BugReportModal } from '../components/BugReportModal';
 import { GuideManualModal } from '../components/GuideManualModal';
 import { CONFIG } from '../config';
 import { useActiveTour } from '../context/ActiveTourContext';
@@ -50,11 +52,12 @@ import {
   type WebPushStatus,
 } from '../services/webPushService';
 import { colors, sharedStyles, touchTarget } from '../theme';
+import { osloDateKey } from '../utils/format';
 
 const STORAGE_KEY_PREVIEW_ALERTS = 'pref:preview_alerts_v1';
 
 export function SettingsScreen() {
-  const { reloadProfileAndCache } = useActiveTour();
+  const { reloadProfileAndCache, activeAssignment, selectedDate } = useActiveTour();
   const { trackingActive } = useTracking();
   const [initials, setInitials] = useState<string>(CONFIG.defaults.guideInitials);
   const [fullName, setFullName] = useState<string>(CONFIG.defaults.guideFullName);
@@ -63,6 +66,7 @@ export function SettingsScreen() {
   const [previewAlerts, setPreviewAlerts] = useState(false);
   const [saved, setSaved] = useState(false);
   const [showManual, setShowManual] = useState(false);
+  const [showBugReport, setShowBugReport] = useState(false);
   const [updateReady, setUpdateReady] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [serverPushActive, setServerPushActive] = useState(false);
@@ -514,7 +518,27 @@ export function SettingsScreen() {
         </Pressable>
       )}
 
-      {/* 7. App & Integration Info */}
+      {/* 7. Report a Bug / Feedback */}
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => setShowBugReport(true)}
+        style={({ pressed }) => [
+          sharedStyles.card,
+          styles.manualBtn,
+          pressed && styles.pressed,
+        ]}
+      >
+        <Bug color={colors.accent} size={20} />
+        <View style={styles.contractTextCol}>
+          <Text style={styles.previewTitle}>Report a Bug / Feedback</Text>
+          <Text style={styles.previewSub}>
+            Auto-attaches your name, initials & v{CONFIG.app.version} ({Platform.OS})
+          </Text>
+        </View>
+        <ChevronRight color={colors.textSecondary} size={20} />
+      </Pressable>
+
+      {/* 8. App & Integration Info */}
       <View style={styles.infoCard}>
         <Text style={styles.infoTitle}>
           {CONFIG.app.name} v{CONFIG.app.version}
@@ -545,6 +569,18 @@ export function SettingsScreen() {
       </View>
 
       <GuideManualModal visible={showManual} onClose={() => setShowManual(false)} />
+      <BugReportModal
+        visible={showBugReport}
+        guideName={fullName}
+        initials={initials}
+        versionPlatform={`${CONFIG.app.version} · ${Platform.OS}${updateInfo.shortId ? ` · ota-${updateInfo.shortId}` : ''}`}
+        activeContext={
+          activeAssignment
+            ? `${osloDateKey(selectedDate)} · ${activeAssignment.tourName}`
+            : null
+        }
+        onClose={() => setShowBugReport(false)}
+      />
     </ScrollView>
   );
 }

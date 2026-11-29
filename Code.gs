@@ -5,6 +5,8 @@ var GUIDE_MANUAL_FALLBACK_DOC_ID = "1QwoCOJYnax4mo4Jtr-v6ocFb5ovDHE-vTBUk_-Lv-Kc
 var SHARED_ROSTER_PREFIX = "ROSTER_V1_";
 var FORM_RESPONSE_URL =
   "https://docs.google.com/forms/d/e/1FAIpQLSet1ZR3f0FfgFLuB1IqgSPxjWaq72tMdtfks9EEpz__FYFeFA/formResponse";
+var BUG_REPORT_FORM_URL =
+  "https://docs.google.com/forms/d/e/1FAIpQLSdBPkVDPkJrYCK2LKHsAEi3Lze0x_d-ZMTfdiD-WJz_EYFVRg/formResponse";
 
 var MAX_ROWS = 260;
 var MAX_COLS = 120; // Covers staff columns BQ through CZ and ship column BB
@@ -460,6 +462,9 @@ function doPost(e) {
     }
     if (body.action === "sync_shared_roster") {
       return handleSyncSharedRoster(body);
+    }
+    if (body.action === "submit_bug_report") {
+      return handleSubmitBugReport(body);
     }
 
     var pairs = [
@@ -2415,5 +2420,53 @@ function handleSyncSharedRoster(body) {
     lock.releaseLock();
   }
 }
+
+// ============================================================================
+// IN-APP BUG REPORT SUBMISSION (v2.0)
+// ============================================================================
+
+function handleSubmitBugReport(body) {
+  var guideName = String((body && body.guideName) || "").trim() || "Unknown Guide";
+  var initials = String((body && body.initials) || "").trim() || "-";
+  var versionPlatform = String((body && body.versionPlatform) || "").trim() || "2.0.0";
+  var typeScreen = String((body && body.typeScreen) || "").trim() || "Bug";
+  var description = String((body && body.description) || "").trim();
+
+  var pairs = [
+    "fvv=1",
+    "pageHistory=0",
+    "fbzx=",
+    "entry.647085247=" + encodeURIComponent(guideName),
+    "entry.2147405408=" + encodeURIComponent(initials),
+    "entry.417391356=" + encodeURIComponent(versionPlatform),
+    "entry.276572682=" + encodeURIComponent(typeScreen),
+    "entry.1574388655=" + encodeURIComponent(description)
+  ];
+
+  var res = UrlFetchApp.fetch(BUG_REPORT_FORM_URL, {
+    method: "post",
+    contentType: "application/x-www-form-urlencoded",
+    payload: pairs.join("&"),
+    followRedirects: false,
+    muteHttpExceptions: true
+  });
+
+  var code = res.getResponseCode();
+  if (code === 200 || code === 302) {
+    return jsonOut({
+      status: "success",
+      format: "bug_report",
+      httpCode: code
+    });
+  }
+
+  return jsonOut({
+    status: "error",
+    format: "bug_report",
+    httpCode: code,
+    message: "Google Form rejected bug report (HTTP " + code + ")"
+  });
+}
+
 
 
