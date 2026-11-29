@@ -2480,7 +2480,12 @@ var MORNING_BRIEFING_SENT_PROP_KEY = "MORNING_BRIEFING_SENT_V1";
 var SCHEDULE_SNAPSHOT_PROP_KEY = "SCHEDULE_SNAPSHOT_V1";
 var ENABLE_SCHEDULE_CHANGE_PUSH = false;
 var GEMINI_API_KEY_PROP = "GEMINI_API_KEY";
-var GEMINI_MODELS = ["gemini-3.8-flash", "gemini-flash-latest", "gemini-2.5-flash"];
+var GEMINI_MODELS = [
+  "gemini-3.8-flash-lite",
+  "gemini-flash-lite-latest",
+  "gemini-3.8-flash",
+  "gemini-flash-latest"
+];
 var MET_BRIEFING_UA = "TOGuides/2.0.0 (https://to-guides.pages.dev; guide@tromsooutdoor.no)";
 
 function v2ClassifyCellBg(hexRaw) {
@@ -3019,7 +3024,7 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
     "Strict accuracy rules:\n" +
     "- Copy tour names, start times, guest counts, vehicles, temperatures, and wind speeds EXACTLY as given in the JSON.\n" +
     "- Never mention a vehicle if it is 'unspecified', never mention guest count if it is 0, and never guess or invent any detail not in the JSON.\n" +
-    "- Give practical clothing/gear prep based on the weather numbers (e.g. goggles and extra gloves when cold/windy, waterproof shell if wet above 0°C).\n" +
+    "- Give practical clothing/gear prep: suggest goggles/extra gloves if cold (<= -3°C) or windy (>= 8 m/s); suggest waterproof shell ONLY if totalPrecipMm >= 1.0 and maxTempC >= 0°C.\n" +
     "- Mention Kvaløya bridge gusts ONLY if >= 18 m/s on a mountain trip, and avalanche danger ONLY if >= 3.\n" +
     "- Summarize any useful personal detail from cellComments or cellNote (e.g. dietary needs, ski sizes, pickup info, extra gear).";
 
@@ -3036,13 +3041,9 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
         encodeURIComponent(apiKey);
       var genConfig = {
         temperature: 0.2,
-        maxOutputTokens: 1024
+        maxOutputTokens: 1024,
+        thinkingConfig: { thinkingBudget: 0 }
       };
-      if (modelName.indexOf("2.5") !== -1) {
-        genConfig.thinkingConfig = { thinkingBudget: 0 };
-      } else if (modelName.indexOf("3.") !== -1) {
-        genConfig.thinkingConfig = { thinkingLevel: "minimal" };
-      }
       var res = UrlFetchApp.fetch(endpoint, {
         method: "post",
         contentType: "application/json",
@@ -3055,6 +3056,7 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
       var code = res.getResponseCode();
       if (code === 400 && genConfig.thinkingConfig) {
         delete genConfig.thinkingConfig;
+        genConfig.maxOutputTokens = 4096;
         res = UrlFetchApp.fetch(endpoint, {
           method: "post",
           contentType: "application/json",
@@ -3068,7 +3070,7 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
       }
       if (code !== 200) {
         Logger.log("Gemini " + modelName + " HTTP " + code + ": " + String(res.getContentText("UTF-8") || "").slice(0, 180));
-        if (code === 404 && !triedAutoDiscover && m === modelsToTry.length - 1) {
+        if (!triedAutoDiscover && m === modelsToTry.length - 1) {
           triedAutoDiscover = true;
           var discovered = v2DiscoverGeminiFlashModels(apiKey);
           for (var d = 0; d < discovered.length; d++) {
@@ -3110,6 +3112,7 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
           dateIso: dateIso,
           initials: String(subscriber.initials || "").trim().toUpperCase(),
           source: "ai",
+          model: modelName,
           title: title,
           message: cleanMsg,
           highlights: v2BuildBriefingHighlights(guideState, env),
@@ -3124,7 +3127,7 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
 }
 
 function v2DiscoverGeminiFlashModels(apiKey) {
-  var cacheKey = "gemini_flash_models_v1";
+  var cacheKey = "gemini_flash_models_v2";
   var cache = CacheService.getScriptCache();
   try {
     var cached = cache.get(cacheKey);
@@ -3147,16 +3150,18 @@ function v2DiscoverGeminiFlashModels(apiKey) {
         if (
           name.indexOf("gemini-") === 0 &&
           name.indexOf("flash") !== -1 &&
+          name.indexOf("omni") === -1 &&
           name.indexOf("image") === -1 &&
           name.indexOf("tts") === -1 &&
           name.indexOf("audio") === -1 &&
+          name.indexOf("live") === -1 &&
           methods.indexOf("generateContent") !== -1
         ) {
           found.push(name);
         }
       }
       found.sort().reverse();
-      found = found.slice(0, 4);
+      found = found.slice(0, 5);
       if (found.length > 0) {
         try { cache.put(cacheKey, JSON.stringify(found), 21600); } catch (e) {}
       }
@@ -3760,7 +3765,8 @@ function v2RunMorningBriefingTestForOffset(dayOffset) {
     var tAi = Date.now();
     var b = v2GenerateMorningBriefingForGuide(state, env, dateIso, guides[initials]);
     Logger.log(
-      initials + " [" + b.source + ", " + ((Date.now() - tAi) / 1000).toFixed(1) + "s]: " +
+      initials + " [" + b.source + (b.model ? ":" + b.model : "") + ", " +
+      ((Date.now() - tAi) / 1000).toFixed(1) + "s]: " +
       b.title + " — " + b.message
     );
   });
