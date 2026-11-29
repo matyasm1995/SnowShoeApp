@@ -2614,8 +2614,21 @@ function v2ExtractRichGuideDayState(values, notes, backgrounds, fontLines, comme
       }
     }
 
-    var cellNote = String(noteRow[c] || "").trim();
-    var cellComments = commentsByRowCol[rowIdx + ":" + c] || [];
+    var noteCols = isShipBlock ? [c, c + 1, c + 2, c + 3] : [c, c + 1];
+    var notePieces = [];
+    var cellComments = [];
+    for (var nc = 0; nc < noteCols.length; nc++) {
+      var colIdx = noteCols[nc];
+      var nt = String(noteRow[colIdx] || "").trim();
+      if (nt && notePieces.indexOf(nt) === -1) notePieces.push(nt);
+      var colComs = commentsByRowCol[rowIdx + ":" + colIdx] || [];
+      for (var cc = 0; cc < colComs.length; cc++) {
+        if (colComs[cc] && cellComments.indexOf(colComs[cc]) === -1) {
+          cellComments.push(colComs[cc]);
+        }
+      }
+    }
+    var cellNote = notePieces.join(" • ");
     var combinedText = [cellText, cellNote, cellComments.join(" ")].filter(Boolean).join("\n");
     if (!shipName) shipName = pushDetectShip(combinedText);
 
@@ -2998,10 +3011,17 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
         }),
         muteHttpExceptions: true
       });
-      if (res.getResponseCode() !== 200) continue;
+      var code = res.getResponseCode();
+      if (code !== 200) {
+        Logger.log("Gemini " + modelName + " HTTP " + code + ": " + String(res.getContentText("UTF-8") || "").slice(0, 180));
+        continue;
+      }
       var parsed = JSON.parse(res.getContentText("UTF-8"));
       var firstCand = parsed && parsed.candidates && parsed.candidates[0];
-      if (!firstCand || firstCand.finishReason === "MAX_TOKENS") continue;
+      if (!firstCand || firstCand.finishReason === "MAX_TOKENS") {
+        Logger.log("Gemini " + modelName + " skipped (finishReason=" + (firstCand ? firstCand.finishReason : "none") + ")");
+        continue;
+      }
       var partsArr = (firstCand.content && firstCand.content.parts) || [];
       var candidate = "";
       for (var p = 0; p < partsArr.length; p++) {
@@ -3015,7 +3035,10 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
           .replace(/\s+/g, " ")
           .trim();
         // Reject accidentally truncated output that doesn't end cleanly
-        if (!/[.!?"]$/.test(cleanMsg)) continue;
+        if (!/[.!?"]$/.test(cleanMsg)) {
+          Logger.log("Gemini " + modelName + " truncated output: " + cleanMsg);
+          continue;
+        }
         var title =
           guideState.tours.length > 0
             ? "Morning Briefing · " + guideState.tours[0].tourName
@@ -3030,7 +3053,9 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
           generatedAt: new Date().toISOString()
         };
       }
-    } catch (gemErr) {}
+    } catch (gemErr) {
+      Logger.log("Gemini " + GEMINI_MODELS[m] + " error: " + gemErr);
+    }
   }
   return null;
 }
@@ -3257,7 +3282,7 @@ function handleGetMorningBriefing(params) {
     bundle.fontLines,
     bundle.commentsByRowCol,
     rowIdx,
-    bundle.values[0] || [],
+    bundle.values[1] || [],
     subscriber
   );
 
@@ -3316,7 +3341,7 @@ function sendMorningBriefingNotifications() {
       bundle.fontLines,
       bundle.commentsByRowCol,
       rowIdx,
-      bundle.values[0] || [],
+      bundle.values[1] || [],
       sub
     );
 
@@ -3492,7 +3517,7 @@ function checkAndSendScheduleChangeNotifications() {
         bundle.fontLines,
         bundle.commentsByRowCol,
         target.rowIdx,
-        bundle.values[0] || [],
+        bundle.values[1] || [],
         sub
       );
       var currSnap = v2SnapshotFromGuideDay(state);
@@ -3612,7 +3637,7 @@ function testMorningBriefingNow() {
       bundle.fontLines,
       bundle.commentsByRowCol,
       rowIdx,
-      bundle.values[0] || [],
+      bundle.values[1] || [],
       guides[initials]
     );
     if (state.duty === "day_off") {
