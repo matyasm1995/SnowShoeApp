@@ -56,7 +56,7 @@ export type RootTabParamList = {
   Schedule: NavigatorScreenParams<ScheduleStackParamList>;
   Weather: undefined;
   Roster: undefined;
-  FieldGuide: undefined;
+  FieldGuide: { initialTab?: 'field' | 'manual' } | undefined;
   Settings: undefined;
 };
 

@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useNavigation } from '@react-navigation/native';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -7,15 +7,14 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
 } from 'react-native';
 import {
-  AlertTriangle,
   Bell,
   BookOpen,
+  BookText,
   Bug,
   Building2,
   Check,
@@ -54,16 +53,16 @@ import {
 import { colors, sharedStyles, touchTarget } from '../theme';
 import { osloDateKey } from '../utils/format';
 
-const STORAGE_KEY_PREVIEW_ALERTS = 'pref:preview_alerts_v1';
-
 export function SettingsScreen() {
+  const navigation = useNavigation<{
+    navigate: (screen: 'FieldGuide', params?: { initialTab?: 'field' | 'manual' }) => void;
+  }>();
   const { reloadProfileAndCache, activeAssignment, selectedDate } = useActiveTour();
   const { trackingActive } = useTracking();
   const [initials, setInitials] = useState<string>(CONFIG.defaults.guideInitials);
   const [fullName, setFullName] = useState<string>(CONFIG.defaults.guideFullName);
   const [contractType, setContractType] = useState<ContractType>(CONFIG.defaults.contractType);
   const [defaultMountain, setDefaultMountain] = useState<string>(CONFIG.defaults.defaultMountain);
-  const [previewAlerts, setPreviewAlerts] = useState(false);
   const [saved, setSaved] = useState(false);
   const [showManual, setShowManual] = useState(false);
   const [showBugReport, setShowBugReport] = useState(false);
@@ -80,9 +79,8 @@ export function SettingsScreen() {
 
   useEffect(() => {
     void (async () => {
-      const [profile, rawPreview, pushReg, wpStatus] = await Promise.all([
+      const [profile, pushReg, wpStatus] = await Promise.all([
         getGuideProfile(),
-        AsyncStorage.getItem(STORAGE_KEY_PREVIEW_ALERTS),
         isServerPushRegistered(),
         getWebPushStatus(),
       ]);
@@ -90,16 +88,10 @@ export function SettingsScreen() {
       setFullName(profile.fullName);
       setContractType(profile.contractType);
       setDefaultMountain(profile.defaultMountain);
-      setPreviewAlerts(rawPreview === 'true');
       setServerPushActive(pushReg);
       setWebPushStatus(wpStatus);
     })();
   }, []);
-
-  const togglePreviewAlerts = async (val: boolean) => {
-    setPreviewAlerts(val);
-    await AsyncStorage.setItem(STORAGE_KEY_PREVIEW_ALERTS, val ? 'true' : 'false');
-  };
 
   const handleEnableWebPush = async () => {
     setWebPushBusy(true);
@@ -132,7 +124,7 @@ export function SettingsScreen() {
       const ok = await syncWebPushIfGranted(updated, true);
       if (ok) {
         setWebPushStatus('active');
-        setWebPushMessage('Profile & 18:30 push updated.');
+        setWebPushMessage('Profile & notifications updated.');
       }
     } else {
       const ok = await registerDeviceForPushDispatch(updated, true);
@@ -356,7 +348,7 @@ export function SettingsScreen() {
         <Text style={styles.saveBtnText}>{saved ? 'Preferences Saved!' : 'Save Settings'}</Text>
       </Pressable>
 
-      {/* 4b. Web / iPhone PWA Push Notifications (18:30 Schedule + Post-Trip Reports) */}
+      {/* 4b. Web / iPhone PWA Push Notifications */}
       {Platform.OS === 'web' ? (
         <View
           style={[
@@ -373,8 +365,8 @@ export function SettingsScreen() {
             <View style={styles.contractTextCol}>
               <Text style={styles.previewTitle}>
                 {webPushStatus === 'active'
-                  ? 'Push Notifications Active'
-                  : 'Schedule & Report Push Notifications'}
+                  ? 'All Notifications Active'
+                  : 'All Notifications'}
               </Text>
               <Text style={styles.previewSub}>
                 {webPushStatus === 'needs_home_screen'
@@ -384,8 +376,8 @@ export function SettingsScreen() {
                     : webPushStatus === 'unsupported'
                       ? 'This browser does not support Web Push (requires iOS 16.4+ Home Screen app or Chrome/Safari).'
                       : webPushStatus === 'active'
-                        ? 'This device receives live 18:30 tomorrow schedule updates and post-trip report reminders from Sheet 1.6.'
-                        : 'Tap below to allow live 18:30 tomorrow schedule updates and post-trip report reminders on this device.'}
+                        ? 'This device receives the 08:30 morning briefing, 18:30 tomorrow schedule, and post-trip report reminders.'
+                        : 'Tap below to allow the 08:30 morning briefing, 18:30 tomorrow schedule, and post-trip report reminders.'}
               </Text>
             </View>
           </View>
@@ -419,8 +411,8 @@ export function SettingsScreen() {
                 }
               >
                 {webPushStatus === 'active'
-                  ? 'Re-sync Push Registration'
-                  : 'Enable Push Notifications'}
+                  ? 'Re-sync Notifications'
+                  : 'Enable All Notifications'}
               </Text>
             </Pressable>
           ) : null}
@@ -429,24 +421,26 @@ export function SettingsScreen() {
         </View>
       ) : null}
 
-      {/* 5. Preview Warnings Toggle */}
-      <View style={[sharedStyles.card, styles.previewRow]}>
-        <AlertTriangle color={colors.warning} size={20} />
+      {/* 5. Tromsø Outdoor Company Guide Manual */}
+      <Pressable
+        onPress={() => navigation.navigate('FieldGuide', { initialTab: 'manual' })}
+        style={({ pressed }) => [
+          sharedStyles.card,
+          styles.manualBtn,
+          pressed && styles.pressed,
+        ]}
+      >
+        <BookText color={colors.accent} size={20} />
         <View style={styles.contractTextCol}>
-          <Text style={styles.previewTitle}>Preview Warnings & Avalanche</Text>
+          <Text style={styles.previewTitle}>Company Guide Manual</Text>
           <Text style={styles.previewSub}>
-            Test how Level 3 Avalanche & MetAlerts look during calm weather
+            Searchable Tromsø Outdoor handbook (offline + Google Doc sync)
           </Text>
         </View>
-        <Switch
-          value={previewAlerts}
-          onValueChange={(v) => void togglePreviewAlerts(v)}
-          trackColor={{ false: '#27272A', true: colors.accent }}
-          thumbColor="#FFFFFF"
-        />
-      </View>
+        <ChevronRight color={colors.textSecondary} size={20} />
+      </Pressable>
 
-      {/* 6. Offline Guide Manual */}
+      {/* 6. App Help & Features */}
       <Pressable
         onPress={() => setShowManual(true)}
         style={({ pressed }) => [
@@ -457,9 +451,9 @@ export function SettingsScreen() {
       >
         <BookOpen color={colors.accent} size={20} />
         <View style={styles.contractTextCol}>
-          <Text style={styles.previewTitle}>Guide Manual & Features</Text>
+          <Text style={styles.previewTitle}>App Help & Features</Text>
           <Text style={styles.previewSub}>
-            Offline onboarding guide, status colors, GPS pacing & tips
+            App onboarding, status colors, GPS pacing & tips
           </Text>
         </View>
         <ChevronRight color={colors.textSecondary} size={20} />
@@ -548,7 +542,7 @@ export function SettingsScreen() {
           • Mode: {Platform.OS === 'web' ? 'Web / PWA (Offline Cache)' : 'Offline-First AsyncStorage'}
         </Text>
         <Text style={styles.infoLine}>
-          • 18:30 Dispatch Push:{' '}
+          • Notifications:{' '}
           {Platform.OS === 'web'
             ? webPushStatus === 'active'
               ? 'Active (Web Push)'

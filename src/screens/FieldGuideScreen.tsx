@@ -1,3 +1,4 @@
+import { useRoute, type RouteProp } from '@react-navigation/native';
 import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useState } from 'react';
 import {
@@ -33,6 +34,10 @@ import { colors, sharedStyles, touchTarget } from '../theme';
 
 const STORAGE_KEY_GUIDE = 'guide:cards_v2';
 
+type FieldGuideRouteParams = {
+  FieldGuide: { initialTab?: 'field' | 'manual' } | undefined;
+};
+
 type PhotoEntry =
   | { kind: 'builtin'; builtinId: string }
   | { kind: 'uri'; uri: string };
@@ -65,7 +70,16 @@ function resolvePhotoSource(photo: PhotoEntry): ImageSourcePropType | null {
 }
 
 export function FieldGuideScreen() {
-  const [activeTab, setActiveTab] = useState<'field' | 'manual'>('field');
+  const route = useRoute<RouteProp<FieldGuideRouteParams, 'FieldGuide'>>();
+  const [activeTab, setActiveTab] = useState<'field' | 'manual'>(
+    route.params?.initialTab === 'manual' ? 'manual' : 'field'
+  );
+
+  useEffect(() => {
+    if (route.params?.initialTab === 'manual' || route.params?.initialTab === 'field') {
+      setActiveTab(route.params.initialTab);
+    }
+  }, [route.params?.initialTab]);
   const [cards, setCards] = useState<StoredGuideCard[]>(() => buildDefaultCards());
   const [hydrated, setHydrated] = useState(false);
   const [openId, setOpenId] = useState<string | null>(FIELD_GUIDE[0]?.id ?? null);

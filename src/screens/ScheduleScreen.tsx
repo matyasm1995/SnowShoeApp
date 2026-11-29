@@ -552,7 +552,7 @@ export function ScheduleScreen() {
         </Pressable>
       ) : null}
 
-      {/* 1c. Web / iPhone PWA 18:30 Push Notification Banner */}
+      {/* 1c. Web / iPhone PWA Push Notification Banner */}
       {Platform.OS === 'web' &&
       !webPushDismissed &&
       (webPushStatus === 'prompt' || webPushStatus === 'needs_home_screen') ? (
@@ -569,14 +569,14 @@ export function ScheduleScreen() {
                 <Bell color={colors.accent} size={16} />
               )}
               <Text style={styles.webPushBannerText}>
-                Enable 18:30 Tomorrow Schedule Push →
+                Enable All Notifications →
               </Text>
             </Pressable>
           ) : (
             <View style={styles.webPushBannerMain}>
               <Bell color={colors.ice} size={16} />
               <Text style={styles.webPushBannerTip}>
-                iPhone: Share → Add to Home Screen to enable 18:30 notifications
+                iPhone: Share → Add to Home Screen to enable all notifications
               </Text>
             </View>
           )}

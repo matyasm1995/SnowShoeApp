@@ -86,12 +86,7 @@ export function avalancheDangerColor(level: number): { color: string; bg: string
 export const avalancheBadgeColors = avalancheDangerColor;
 
 async function isPreviewAlertsEnabled(): Promise<boolean> {
-  try {
-    const val = await AsyncStorage.getItem(STORAGE_KEY_PREVIEW_ALERTS);
-    return val === 'true';
-  } catch {
-    return false;
-  }
+  return false;
 }
 
 function cleanMetAlertHeadline(titleOrArea: string): string {

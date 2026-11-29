@@ -9,7 +9,6 @@ import {
 import {
   Download,
   Flag,
-  Map as MapIcon,
   Navigation,
   Play,
   RotateCcw,
@@ -21,7 +20,7 @@ import { useActiveTour } from '../context/ActiveTourContext';
 import { useTracking } from '../context/TrackingContext';
 import { colors, sharedStyles, touchTarget } from '../theme';
 import { formatClock } from '../utils/format';
-import { exportRouteGpx, openRouteInNorgeskart } from '../utils/gpxExport';
+import { exportRouteGpx } from '../utils/gpxExport';
 
 function formatElapsed(seconds: number): string {
   const hrs = Math.floor(seconds / 3600);
@@ -288,28 +287,19 @@ export function TrackingScreen() {
 
       {gpsError ? <Text style={styles.errorText}>{gpsError}</Text> : null}
 
-      {/* Offline Topo Map & GPX Export */}
-      <View style={styles.mapActionsRow}>
+      {/* Compact GPX Track Download */}
+      {activeRoute.track.length > 0 ? (
         <Pressable
           accessibilityRole="button"
-          onPress={() => void openRouteInNorgeskart(activeRoute)}
-          style={({ pressed }) => [touchTarget, styles.mapActionBtn, pressed && styles.pressed]}
+          onPress={() => void exportRouteGpx(activeRoute)}
+          style={({ pressed }) => [styles.gpxCompactBtn, pressed && styles.pressed]}
         >
-          <MapIcon color={colors.accentSoft} size={18} />
-          <Text style={styles.mapActionText}>Open Norgeskart</Text>
+          <Download color={colors.textSecondary} size={14} />
+          <Text style={styles.gpxCompactText}>
+            Download GPX track ({activeRoute.shortLabel})
+          </Text>
         </Pressable>
-
-        {activeRoute.track.length > 0 ? (
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => void exportRouteGpx(activeRoute)}
-            style={({ pressed }) => [touchTarget, styles.mapActionBtn, pressed && styles.pressed]}
-          >
-            <Download color={colors.accentSoft} size={18} />
-            <Text style={styles.mapActionText}>Download .gpx</Text>
-          </Pressable>
-        ) : null}
-      </View>
+      ) : null}
 
       {/* Checkpoint Gates */}
       <Text style={sharedStyles.sectionTitle}>Checkpoints & Turnaround</Text>
@@ -539,18 +529,19 @@ const styles = StyleSheet.create({
   statSub: { color: colors.textSecondary, fontSize: 11 },
   offRouteText: { color: colors.textSecondary, fontSize: 12, textAlign: 'center' },
   errorText: { color: colors.danger, fontSize: 14, fontWeight: '700' },
-  mapActionsRow: { flexDirection: 'row', gap: 10 },
-  mapActionBtn: {
-    flex: 1,
+  gpxCompactBtn: {
     flexDirection: 'row',
-    gap: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 10,
     backgroundColor: colors.surface,
     borderColor: colors.border,
     borderWidth: 1,
-    borderRadius: 14,
-    paddingHorizontal: 12,
   },
-  mapActionText: { color: colors.text, fontSize: 14, fontWeight: '800' },
+  gpxCompactText: { color: colors.textSecondary, fontSize: 12, fontWeight: '700' },
   gatesList: { gap: 10 },
   gateRow: {
     flexDirection: 'row',
