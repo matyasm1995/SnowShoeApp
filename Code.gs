@@ -3181,6 +3181,31 @@ function v2LoadSheetBundle() {
   };
 }
 
+function v2MorningBriefingPropKey(initials) {
+  return "BRIEFING_V1_" + String(initials || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "_").slice(0, 20);
+}
+
+function v2LoadGuideMorningBriefing(initials, dateIso) {
+  try {
+    var raw = PropertiesService.getScriptProperties().getProperty(v2MorningBriefingPropKey(initials));
+    if (!raw) return null;
+    var parsed = JSON.parse(raw);
+    if (parsed && parsed.dateIso === dateIso && parsed.message) {
+      return parsed;
+    }
+  } catch (e) {}
+  return null;
+}
+
+function v2SaveGuideMorningBriefing(initials, briefing) {
+  try {
+    PropertiesService.getScriptProperties().setProperty(
+      v2MorningBriefingPropKey(initials),
+      JSON.stringify(briefing)
+    );
+  } catch (e) {}
+}
+
 function handleGetMorningBriefing(params) {
   var initials = String((params && params.initials) || "").trim().toUpperCase();
   if (!initials) {
@@ -3190,15 +3215,14 @@ function handleGetMorningBriefing(params) {
     Utilities.formatDate(new Date(), "Europe/Oslo", "yyyy-MM-dd");
   var fullName = String((params && params.fullName) || "").trim();
   var forceRefresh = String((params && params.refresh) || "") === "1";
-  var storeKey = todayIso + ":" + initials;
 
   if (!forceRefresh) {
-    var cachedMap = loadJsonPropObject(MORNING_BRIEFINGS_PROP_KEY);
-    if (cachedMap[storeKey] && cachedMap[storeKey].message) {
+    var cached = v2LoadGuideMorningBriefing(initials, todayIso);
+    if (cached) {
       return jsonOut({
         status: "success",
         format: "morning_briefing",
-        briefing: cachedMap[storeKey]
+        briefing: cached
       });
     }
   }
@@ -3235,21 +3259,7 @@ function handleGetMorningBriefing(params) {
 
   var env = v2FetchBriefingEnvironment(todayIso);
   var briefing = v2GenerateMorningBriefingForGuide(guideState, env, todayIso, subscriber);
-
-  var lock = LockService.getScriptLock();
-  lock.waitLock(10000);
-  try {
-    var all = loadJsonPropObject(MORNING_BRIEFINGS_PROP_KEY);
-    var keep = getRecentOsloDateSet(1);
-    var pruned = {};
-    Object.keys(all).forEach(function(k) {
-      if (keep[k.slice(0, 10)]) pruned[k] = all[k];
-    });
-    pruned[storeKey] = briefing;
-    saveJsonPropObject(MORNING_BRIEFINGS_PROP_KEY, pruned);
-  } finally {
-    lock.releaseLock();
-  }
+  v2SaveGuideMorningBriefing(initials, briefing);
 
   return jsonOut({
     status: "success",
@@ -3282,9 +3292,7 @@ function sendMorningBriefingNotifications() {
 
   var env = v2FetchBriefingEnvironment(todayIso);
   var sentMap = loadJsonPropObject(MORNING_BRIEFING_SENT_PROP_KEY);
-  var briefingsMap = loadJsonPropObject(MORNING_BRIEFINGS_PROP_KEY);
   var newlySent = [];
-  var updatedBriefings = {};
   var totalNotified = 0;
 
   for (var i = 0; i < guideKeys.length; i++) {
@@ -3307,7 +3315,7 @@ function sendMorningBriefingNotifications() {
     if (guideState.duty === "day_off") continue;
 
     var briefing = v2GenerateMorningBriefingForGuide(guideState, env, todayIso, sub);
-    updatedBriefings[dedupKey] = briefing;
+    v2SaveGuideMorningBriefing(initials, briefing);
 
     var pushBody = briefing.message.length > 260
       ? briefing.message.slice(0, 259) + "…"
@@ -3323,29 +3331,27 @@ function sendMorningBriefingNotifications() {
       newlySent.push(dedupKey);
       totalNotified++;
     }
+
+    // Gentle pacing so Gemini free-tier RPM is never tripped when 10-12 guides work
+    if (i < guideKeys.length - 1) {
+      Utilities.sleep(300);
+    }
   }
 
-  var lock = LockService.getScriptLock();
-  lock.waitLock(10000);
-  try {
-    var keep = getRecentOsloDateSet(1);
-    var nextSent = {};
-    Object.keys(sentMap).forEach(function(k) {
-      if (keep[k.slice(0, 10)]) nextSent[k] = true;
-    });
-    for (var n = 0; n < newlySent.length; n++) nextSent[newlySent[n]] = true;
-    saveJsonPropObject(MORNING_BRIEFING_SENT_PROP_KEY, nextSent);
-
-    var nextBriefings = {};
-    Object.keys(briefingsMap).forEach(function(k) {
-      if (keep[k.slice(0, 10)]) nextBriefings[k] = briefingsMap[k];
-    });
-    Object.keys(updatedBriefings).forEach(function(k) {
-      nextBriefings[k] = updatedBriefings[k];
-    });
-    saveJsonPropObject(MORNING_BRIEFINGS_PROP_KEY, nextBriefings);
-  } finally {
-    lock.releaseLock();
+  if (newlySent.length > 0) {
+    var lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    try {
+      var keep = getRecentOsloDateSet(1);
+      var nextSent = {};
+      Object.keys(sentMap).forEach(function(k) {
+        if (keep[k.slice(0, 10)]) nextSent[k] = true;
+      });
+      for (var n = 0; n < newlySent.length; n++) nextSent[newlySent[n]] = true;
+      saveJsonPropObject(MORNING_BRIEFING_SENT_PROP_KEY, nextSent);
+    } finally {
+      lock.releaseLock();
+    }
   }
 
   Logger.log("Sent Morning Briefing to " + totalNotified + " guide(s) for " + todayIso + ".");
