@@ -38,6 +38,7 @@ import {
   X,
 } from 'lucide-react-native';
 
+import { MorningBriefingCard } from '../components/MorningBriefingCard';
 import { ScheduleCalendarModal } from '../components/ScheduleCalendarModal';
 import { TripReportModal } from '../components/TripReportModal';
 import { WeatherAlertModal } from '../components/WeatherAlertModal';
@@ -89,6 +90,7 @@ import {
 import { colors, sharedStyles, touchTarget } from '../theme';
 import { windCardinal } from '../utils/environmental';
 import { formatClock, formatTemperature, osloDateKey } from '../utils/format';
+import { composeLocalMorningBriefing } from '../utils/morningBriefingFallback';
 import type { ScheduleStackParamList } from './TourOverviewScreen';
 
 type NavProp = NativeStackNavigationProp<ScheduleStackParamList, 'ScheduleHome'>;
@@ -440,6 +442,55 @@ export function ScheduleScreen() {
   });
   const isToday = new Date().toDateString() === selectedDate.toDateString();
   const avColors = avalanche ? avalancheDangerColor(avalanche.dangerLevel) : null;
+
+  const localMorningBriefing = useMemo(() => {
+    const primarySummary =
+      homeCategory === 'hill_hike'
+        ? tverrSummary.hasData
+          ? tverrSummary
+          : rundSummary
+        : homeCategory === 'coffee_snowshoe'
+          ? coffeeSummary
+          : charlSummary;
+
+    return composeLocalMorningBriefing({
+      dateIso: dateKey,
+      initials: profile.initials,
+      tours: assignments.map((a) => ({
+        tourName: a.tourName,
+        startTimeLabel: a.startTimeLabel,
+        guestCount: a.guestCount,
+        vehicle: a.vehicle,
+        assignedGuides: a.assignedGuides,
+        cellNote: a.cellNote,
+        comments: a.commentsList.map((c) => c.content).filter(Boolean),
+        isDriverOnly: a.role === 'driver',
+        usesBridge: a.tourCategory === 'hill_hike',
+      })),
+      isBaseDuty: dutyStatus.type === 'base',
+      guideNotesColL: guideDayNotes?.text || guideDayNotes?.cellNote || null,
+      minTempC: primarySummary.repHour?.airTemperatureC ?? null,
+      maxTempC: primarySummary.repHour?.airTemperatureC ?? null,
+      maxWindMs: primarySummary.hasData ? primarySummary.peakWindMs : null,
+      maxGustMs: primarySummary.hasData ? primarySummary.peakGustMs : null,
+      totalPrecipMm: primarySummary.repHour?.precipitationMm ?? null,
+      bridgePeakGustMs: bridgeSummary.hasData ? bridgeSummary.peakGustMs : null,
+      avalancheDangerLevel: avalanche?.dangerLevel ?? null,
+    });
+  }, [
+    homeCategory,
+    tverrSummary,
+    rundSummary,
+    coffeeSummary,
+    charlSummary,
+    dateKey,
+    profile.initials,
+    assignments,
+    dutyStatus.type,
+    guideDayNotes,
+    bridgeSummary,
+    avalanche,
+  ]);
 
   return (
     <ScrollView
@@ -919,6 +970,16 @@ export function ScheduleScreen() {
           </Text>
           <Text style={styles.reportReminderAction}>Fill Report →</Text>
         </Pressable>
+      ) : null}
+
+      {/* 4b. Today's AI / Smart Morning Briefing */}
+      {isToday && (assignments.length > 0 || dutyStatus.type === 'base') ? (
+        <MorningBriefingCard
+          dateIso={dateKey}
+          initials={profile.initials}
+          fullName={profile.fullName}
+          fallbackBriefing={localMorningBriefing}
+        />
       ) : null}
 
       {/* 5. Duty Status Card on 0-tour days, or compact Rental Center notice when combined with a tour */}

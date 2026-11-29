@@ -59,6 +59,9 @@ function doGet(e) {
     if (action === "sharedRoster") {
       return handleGetSharedRoster(params);
     }
+    if (action === "morningBriefing") {
+      return handleGetMorningBriefing(params);
+    }
 
     var isCompactV2 = String(params.v || "") === "2";
     var isLite = isCompactV2 && String(params.lite || "") === "1";
@@ -2467,6 +2470,1135 @@ function handleSubmitBugReport(body) {
     message: "Google Form rejected bug report (HTTP " + code + ")"
   });
 }
+
+// ============================================================================
+// BATCH 3: AI MORNING BRIEFING (08:30) + LAST-MINUTE SCHEDULE CHANGE PUSH (v2.0)
+// ============================================================================
+
+var MORNING_BRIEFINGS_PROP_KEY = "MORNING_BRIEFINGS_V1";
+var MORNING_BRIEFING_SENT_PROP_KEY = "MORNING_BRIEFING_SENT_V1";
+var SCHEDULE_SNAPSHOT_PROP_KEY = "SCHEDULE_SNAPSHOT_V1";
+var GEMINI_API_KEY_PROP = "GEMINI_API_KEY";
+var GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash"];
+var MET_BRIEFING_UA = "TOGuides/2.0.0 (https://to-guides.pages.dev; guide@tromsooutdoor.no)";
+
+function v2ClassifyCellBg(hexRaw) {
+  var hex = String(hexRaw || "").trim().toLowerCase();
+  if (!hex || hex === "#ffffff" || hex === "#fff") return "open";
+  if (hex.indexOf("#") !== 0 || hex.length !== 7) return "open";
+  var r = parseInt(hex.slice(1, 3), 16);
+  var g = parseInt(hex.slice(3, 5), 16);
+  var b = parseInt(hex.slice(5, 7), 16);
+  if (!isFinite(r) || !isFinite(g) || !isFinite(b)) return "open";
+  if (g >= 150 && g > r + 20 && g > b + 20) return "confirmed";
+  if (r >= 190 && g >= 165 && b <= 155) return "pending";
+  if ((r > 190 && g < 80 && b < 80) || (r >= 200 && r - g >= 50 && r - b >= 50)) return "canceled";
+  return "open";
+}
+
+function v2DetectVehicle(text) {
+  var t = String(text || "");
+  if (!t) return "";
+  var patterns = [
+    /\bminibus\s*\d*\b/i,
+    /\bcar\s*\d+\b/i,
+    /\bvan\s*\d*\b/i,
+    /\btaxi\b/i,
+    /\bshuttle\b/i,
+    /\bbus\s*\d*\b/i,
+    /\bsprinter\b/i
+  ];
+  for (var i = 0; i < patterns.length; i++) {
+    var m = patterns[i].exec(t);
+    if (m && m[0]) return m[0].trim();
+  }
+  return "";
+}
+
+function v2FetchAnchoredCommentsByRowCol(tabName) {
+  var map = {};
+  try {
+    var result = Sheets.Spreadsheets.get(SPREADSHEET_ID, {
+      commentsViewMode: "COMMENTS_VIEW_MODE_INCLUDED",
+      fields:
+        "comments(anchorId,status,headPost(content,author(displayName)),replies(content,author(displayName)))," +
+        "sheets(properties(title),commentAnchors(anchorId,range(startRowIndex,startColumnIndex)))"
+    });
+    var anchorMap = {};
+    (result.sheets || []).forEach(function(s) {
+      var sName = s.properties && s.properties.title ? s.properties.title : "";
+      if (tabName && sName !== tabName) return;
+      (s.commentAnchors || []).forEach(function(a) {
+        if (a && a.anchorId && a.range) {
+          anchorMap[a.anchorId] = {
+            rowIdx: a.range.startRowIndex || 0,
+            colIdx: a.range.startColumnIndex || 0
+          };
+        }
+      });
+    });
+
+    (result.comments || []).forEach(function(c) {
+      if (!c || c.status === "RESOLVED") return;
+      var loc = anchorMap[c.anchorId];
+      if (!loc) return;
+      var key = loc.rowIdx + ":" + loc.colIdx;
+      if (!map[key]) map[key] = [];
+      var headText = c.headPost && c.headPost.content ? String(c.headPost.content).trim() : "";
+      if (headText) map[key].push(headText);
+      (c.replies || []).forEach(function(r) {
+        var rText = r && r.content ? String(r.content).trim() : "";
+        if (rText) map[key].push(rText);
+      });
+    });
+  } catch (err) {}
+  return map;
+}
+
+function v2ExtractRichGuideDayState(values, notes, backgrounds, fontLines, commentsByRowCol, rowIdx, headerRow, subscriber) {
+  var initials = String((subscriber && subscriber.initials) || "").trim();
+  var row = values[rowIdx] || [];
+  var noteRow = (notes && notes[rowIdx]) || [];
+  var bgRow = (backgrounds && backgrounds[rowIdx]) || [];
+  var fontLineRow = (fontLines && fontLines[rowIdx]) || [];
+
+  var tours = [];
+  for (var c = 22; c < Math.min(66, headerRow.length); c++) {
+    var headerTitle = pushNormalizeHeader(headerRow[c]);
+    if (!pushIsTourColumn(c, headerTitle)) continue;
+
+    var cellText = String(row[c] || "").trim();
+    if (!cellText) continue;
+
+    var lowerCell = cellText.toLowerCase();
+    var fl = String(fontLineRow[c] || "").toLowerCase();
+    var isStrikethrough = fl.indexOf("line-through") !== -1;
+    var bgStatus = v2ClassifyCellBg(bgRow[c]);
+    var isCanceledText =
+      lowerCell.indexOf("closed") !== -1 ||
+      lowerCell.indexOf("canceled") !== -1 ||
+      lowerCell.indexOf("cancelled") !== -1;
+
+    var split = pushSplitDriverClause(cellText);
+    var isGuideMatch = pushCellContainsInitials(split.guideText, initials);
+    var isDriverMatch =
+      split.driverText.length > 0 && pushCellContainsInitials(split.driverText, initials);
+    if (!isGuideMatch && !isDriverMatch) continue;
+
+    var isDriverOnly = !isGuideMatch && isDriverMatch;
+    var h1 = pushNormalizeHeader(headerRow[c + 1]).toLowerCase();
+    var h2 = pushNormalizeHeader(headerRow[c + 2]).toLowerCase();
+    var h3 = pushNormalizeHeader(headerRow[c + 3]).toLowerCase();
+    var isShipBlock = h1 === "forecast" && h2 === "on board" && h3 === "shop";
+
+    var guestCount = 0;
+    var shipName = null;
+    if (isShipBlock) {
+      guestCount = pushParseIntOrZero(row[c + 2]) + pushParseIntOrZero(row[c + 3]);
+      var maxShipCol = Math.max(c + 8, PUSH_SHIP_COL_BB);
+      for (var s = c + 4; s <= Math.min(maxShipCol, headerRow.length - 1); s++) {
+        if (pushNormalizeHeader(headerRow[s]).toLowerCase() === "ship" || s === PUSH_SHIP_COL_BB) {
+          var rawShip = String(row[s] || "").trim();
+          if (rawShip) {
+            shipName = pushDetectShip(rawShip) || rawShip;
+            break;
+          }
+        }
+      }
+    } else {
+      guestCount = pushParseIntOrZero(row[c + 1]);
+      if (guestCount === 0) {
+        var inlinePax = /(\d+)\s*pax\b/i.exec(cellText);
+        if (inlinePax && inlinePax[1]) guestCount = pushParseIntOrZero(inlinePax[1]);
+      }
+    }
+
+    var cellNote = String(noteRow[c] || "").trim();
+    var cellComments = commentsByRowCol[rowIdx + ":" + c] || [];
+    var combinedText = [cellText, cellNote, cellComments.join(" ")].filter(Boolean).join("\n");
+    if (!shipName) shipName = pushDetectShip(combinedText);
+
+    var parsedTime =
+      pushParseStartTime(cellText) ||
+      (cellNote ? pushParseStartTime(cellNote) : null) ||
+      pushParseStartTime(headerTitle);
+    var startMinutes = parsedTime ? parsedTime.startMinutes : 9999;
+    var displayName = pushBuildDisplayName(headerTitle, combinedText, shipName);
+    var category = pushInferCategory(headerTitle, combinedText);
+    var vehicle = v2DetectVehicle(combinedText);
+    var isCanceled = isStrikethrough || isCanceledText || bgStatus === "canceled";
+
+    tours.push({
+      colIndex: c,
+      headerTitle: headerTitle,
+      tourName: displayName,
+      category: category,
+      startMinutes: startMinutes,
+      startLabel: parsedTime ? parsedTime.startLabel : "",
+      guestCount: guestCount,
+      vehicle: vehicle,
+      statusColor: isCanceled ? "canceled" : bgStatus,
+      isCanceled: isCanceled,
+      isDriverOnly: isDriverOnly,
+      cellNote: cellNote,
+      comments: cellComments
+    });
+  }
+
+  tours.sort(function(a, b) { return a.startMinutes - b.startMinutes; });
+  var activeTours = tours.filter(function(t) { return !t.isCanceled; });
+
+  var rentalCol = PUSH_RENTAL_COL;
+  for (var rc = 0; rc <= Math.min(10, headerRow.length - 1); rc++) {
+    var rh = pushNormalizeHeader(headerRow[rc]).toLowerCase();
+    if (rh.indexOf("rental center") !== -1 || rh.indexOf("rental centre") !== -1) {
+      rentalCol = rc;
+      break;
+    }
+  }
+  var guidesCol = PUSH_GUIDES_DUTY_COL;
+  for (var gc = 20; gc < Math.min(PUSH_STAFF_START, headerRow.length); gc++) {
+    if (pushNormalizeHeader(headerRow[gc]).toLowerCase().indexOf("guides on duty") !== -1) {
+      guidesCol = gc;
+      break;
+    }
+  }
+
+  var inRental = pushCellContainsInitials(String(row[rentalCol] || ""), initials);
+  var inGuides = pushCellContainsInitials(String(row[guidesCol] || ""), initials);
+
+  var duty = "day_off";
+  if (activeTours.length > 0) {
+    duty = "tour";
+  } else if (inRental || inGuides) {
+    duty = "base";
+  } else {
+    var staffCol = pushFindStaffCol(headerRow, subscriber, values);
+    if (staffCol !== -1) {
+      var staffText = String(row[staffCol] || "").trim().toLowerCase();
+      if (pushIsOnDutyText(staffText)) {
+        duty = "base";
+      }
+    }
+  }
+
+  var guideNotesColL = String(row[11] || "").trim();
+  var guideNotesComment = (commentsByRowCol[rowIdx + ":11"] || []).join(" ");
+  if (guideNotesComment) {
+    guideNotesColL = guideNotesColL ? guideNotesColL + " | " + guideNotesComment : guideNotesComment;
+  }
+
+  return {
+    duty: duty,
+    inRental: inRental,
+    tours: activeTours,
+    allToursIncludingCanceled: tours,
+    guideNotesColL: guideNotesColL
+  };
+}
+
+function v2SummarizeMetPointForDate(lat, lon, dateIso) {
+  try {
+    var url =
+      "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=" +
+      lat +
+      "&lon=" +
+      lon;
+    var res = UrlFetchApp.fetch(url, {
+      method: "get",
+      headers: { "User-Agent": MET_BRIEFING_UA },
+      muteHttpExceptions: true
+    });
+    if (res.getResponseCode() !== 200) return null;
+    var json = JSON.parse(res.getContentText("UTF-8"));
+    var series = (json && json.properties && json.properties.timeseries) || [];
+
+    var minT = null;
+    var maxT = null;
+    var maxWind = 0;
+    var maxGust = 0;
+    var totalPrecip = 0;
+    var count = 0;
+
+    for (var i = 0; i < series.length; i++) {
+      var item = series[i];
+      if (!item || !item.time) continue;
+      var d = new Date(item.time);
+      var itemDate = Utilities.formatDate(d, "Europe/Oslo", "yyyy-MM-dd");
+      if (itemDate !== dateIso) continue;
+      var hr = parseInt(Utilities.formatDate(d, "Europe/Oslo", "H"), 10);
+      if (hr < 8 || hr > 17) continue;
+
+      var inst = item.data && item.data.instant && item.data.instant.details;
+      if (!inst) continue;
+      if (typeof inst.air_temperature === "number") {
+        if (minT === null || inst.air_temperature < minT) minT = inst.air_temperature;
+        if (maxT === null || inst.air_temperature > maxT) maxT = inst.air_temperature;
+      }
+      if (typeof inst.wind_speed === "number" && inst.wind_speed > maxWind) {
+        maxWind = inst.wind_speed;
+      }
+      if (typeof inst.wind_speed_of_gust === "number" && inst.wind_speed_of_gust > maxGust) {
+        maxGust = inst.wind_speed_of_gust;
+      }
+      var next1 = item.data.next_1_hours && item.data.next_1_hours.details;
+      if (next1 && typeof next1.precipitation_amount === "number") {
+        totalPrecip += next1.precipitation_amount;
+      }
+      count++;
+    }
+
+    if (count === 0) return null;
+    return {
+      minTempC: Math.round(minT * 10) / 10,
+      maxTempC: Math.round(maxT * 10) / 10,
+      maxWindMs: Math.round(maxWind * 10) / 10,
+      maxGustMs: Math.round(Math.max(maxGust, maxWind) * 10) / 10,
+      totalPrecipMm: Math.round(totalPrecip * 10) / 10
+    };
+  } catch (err) {
+    return null;
+  }
+}
+
+function v2FetchAvalancheDanger(dateIso) {
+  try {
+    var url =
+      "https://api01.nve.no/hydrology/forecast/avalanche/v6.3.0/api/AvalancheWarningByRegion/Simple/3011/2/" +
+      dateIso +
+      "/" +
+      dateIso;
+    var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+    if (res.getResponseCode() !== 200) return null;
+    var arr = JSON.parse(res.getContentText("UTF-8"));
+    if (Array.isArray(arr) && arr.length > 0 && arr[0] && arr[0].DangerLevel) {
+      var lvl = parseInt(arr[0].DangerLevel, 10);
+      return isFinite(lvl) && lvl > 0 ? lvl : null;
+    }
+  } catch (err) {}
+  return null;
+}
+
+function v2FetchBriefingEnvironment(dateIso) {
+  var cacheKey = "briefing_env_v1_" + dateIso;
+  var cache = CacheService.getScriptCache();
+  try {
+    var cached = cache.get(cacheKey);
+    if (cached) return JSON.parse(cached);
+  } catch (e) {}
+
+  var tromso = v2SummarizeMetPointForDate(69.6497, 18.9577, dateIso);
+  var kvaloya = v2SummarizeMetPointForDate(69.6650, 18.4970, dateIso);
+  var bridge = v2SummarizeMetPointForDate(69.6910, 18.9020, dateIso);
+  var avalancheLevel = v2FetchAvalancheDanger(dateIso);
+
+  var env = {
+    tromso: tromso,
+    kvaloya: kvaloya,
+    bridgePeakGustMs: bridge ? bridge.maxGustMs : null,
+    avalancheDangerLevel: avalancheLevel
+  };
+
+  try {
+    cache.put(cacheKey, JSON.stringify(env), 1800); // 30 minutes
+  } catch (e) {}
+  return env;
+}
+
+function v2BuildBriefingHighlights(guideState, env) {
+  var tags = [];
+  var isMountain = guideState.tours.some(function(t) { return t.category === "hill_hike"; });
+  var wx = (isMountain && env.kvaloya) ? env.kvaloya : (env.tromso || env.kvaloya);
+
+  if (wx) {
+    var effWind = Math.max(wx.maxWindMs || 0, (wx.maxGustMs || 0) * 0.75);
+    if (wx.minTempC <= -8 || (wx.minTempC <= -3 && effWind >= 8)) {
+      tags.push("Goggles & Extra Gloves");
+    } else if (wx.minTempC <= -2 && effWind >= 6) {
+      tags.push("Windproof + Spare Gloves");
+    }
+    if (wx.totalPrecipMm >= 1.5 && wx.maxTempC >= 0) {
+      tags.push("Waterproof Shell");
+    } else if (wx.totalPrecipMm >= 2 && wx.maxTempC < 0 && tags.indexOf("Goggles & Extra Gloves") === -1) {
+      tags.push("Snowfall · Goggles");
+    }
+  }
+  if (isMountain && env.bridgePeakGustMs && env.bridgePeakGustMs >= 18) {
+    tags.push("Bridge Gusts " + Math.round(env.bridgePeakGustMs) + " m/s");
+  }
+  if (env.avalancheDangerLevel && env.avalancheDangerLevel >= 3) {
+    tags.push("Avalanche Lvl " + env.avalancheDangerLevel);
+  }
+  var hasCellNote = guideState.tours.some(function(t) {
+    return (t.cellNote && t.cellNote.length > 0) || (t.comments && t.comments.length > 0);
+  });
+  if (hasCellNote) tags.push("Trip Cell Note");
+  return tags.slice(0, 4);
+}
+
+function v2ComposeSmartRulesMorningBriefing(guideState, env, dateIso, subscriber) {
+  var sentences = [];
+  var isMountain = guideState.tours.some(function(t) { return t.category === "hill_hike"; });
+  var wx = (isMountain && env.kvaloya) ? env.kvaloya : (env.tromso || env.kvaloya);
+
+  if (guideState.tours.length > 0) {
+    var first = guideState.tours[0];
+    var timeStr = first.startLabel ? " at " + first.startLabel : "";
+    var paxStr = first.guestCount > 0 ? " with " + first.guestCount + " guests" : "";
+    var vehStr = first.vehicle ? " (" + first.vehicle + ")" : "";
+    var roleVerb = first.isDriverOnly ? "driving for" : "guiding";
+    if (guideState.tours.length === 1) {
+      sentences.push("You're " + roleVerb + " " + first.tourName + timeStr + paxStr + vehStr + ".");
+    } else {
+      var rest = guideState.tours.slice(1).map(function(t) {
+        return t.tourName + (t.startLabel ? " " + t.startLabel : "");
+      }).join(", ");
+      sentences.push(
+        "You have " + guideState.tours.length + " trips today: " + first.tourName + timeStr + paxStr + vehStr + ", plus " + rest + "."
+      );
+    }
+  } else {
+    sentences.push("You're on base / Rental Center duty today (no guided trip assigned yet).");
+  }
+
+  if (wx) {
+    var tempPart =
+      Math.round(wx.minTempC) !== Math.round(wx.maxTempC)
+        ? Math.round(wx.minTempC) + "° to " + Math.round(wx.maxTempC) + "°C"
+        : "around " + Math.round(wx.minTempC) + "°C";
+    var effWind = Math.max(wx.maxWindMs || 0, (wx.maxGustMs || 0) * 0.75);
+    var windPart =
+      effWind >= 11
+        ? "strong wind (" + Math.round(wx.maxWindMs) + " m/s, gusts " + Math.round(wx.maxGustMs) + " m/s)"
+        : effWind >= 7
+          ? "windy (" + Math.round(wx.maxWindMs) + " m/s)"
+          : "light wind";
+    var prep = [];
+    if (wx.minTempC <= -8 || (wx.minTempC <= -3 && effWind >= 8)) {
+      prep.push("goggles and extra gloves");
+    } else if (wx.minTempC <= -2 && effWind >= 6) {
+      prep.push("windproof layer and spare gloves");
+    }
+    if (wx.totalPrecipMm >= 1.5 && wx.maxTempC >= 0) {
+      prep.push("waterproof shell");
+    }
+    var prepStr = prep.length > 0 ? " — prepare " + prep.join(" and ") : "";
+    sentences.push("Expect " + tempPart + " and " + windPart + prepStr + ".");
+  }
+
+  if (isMountain && env.bridgePeakGustMs && env.bridgePeakGustMs >= 18) {
+    sentences.push("Watch Kvaløya bridge gusts near " + Math.round(env.bridgePeakGustMs) + " m/s.");
+  }
+  if (env.avalancheDangerLevel && env.avalancheDangerLevel >= 3) {
+    sentences.push("Varsom avalanche danger is Level " + env.avalancheDangerLevel + " today.");
+  }
+
+  var noteFound = "";
+  for (var i = 0; i < guideState.tours.length; i++) {
+    var t = guideState.tours[i];
+    if (t.comments && t.comments.length > 0) {
+      noteFound = t.comments[0];
+      break;
+    }
+    if (t.cellNote) {
+      noteFound = t.cellNote;
+      break;
+    }
+  }
+  if (noteFound) {
+    var trimmedNote = noteFound.replace(/\s+/g, " ").trim();
+    if (trimmedNote.length > 100) trimmedNote = trimmedNote.slice(0, 99) + "…";
+    sentences.push('Trip note: "' + trimmedNote + '"');
+  } else if (guideState.guideNotesColL) {
+    var trimmedDaily = guideState.guideNotesColL.replace(/\s+/g, " ").trim();
+    if (trimmedDaily.length > 100) trimmedDaily = trimmedDaily.slice(0, 99) + "…";
+    sentences.push('Daily note: "' + trimmedDaily + '"');
+  }
+
+  var title =
+    guideState.tours.length > 0
+      ? "Morning Briefing · " + guideState.tours[0].tourName
+      : "Morning Briefing";
+
+  return {
+    dateIso: dateIso,
+    initials: String(subscriber.initials || "").trim().toUpperCase(),
+    source: "rules",
+    title: title,
+    message: sentences.join(" "),
+    highlights: v2BuildBriefingHighlights(guideState, env),
+    generatedAt: new Date().toISOString()
+  };
+}
+
+function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscriber) {
+  var apiKey = String(PropertiesService.getScriptProperties().getProperty(GEMINI_API_KEY_PROP) || "").trim();
+  if (!apiKey) return null;
+
+  var isMountain = guideState.tours.some(function(t) { return t.category === "hill_hike"; });
+  var wx = (isMountain && env.kvaloya) ? env.kvaloya : (env.tromso || env.kvaloya);
+
+  var tripFacts = guideState.tours.map(function(t) {
+    return {
+      tour: t.tourName,
+      start: t.startLabel || "scheduled",
+      guests: t.guestCount,
+      vehicle: t.vehicle || "unspecified",
+      role: t.isDriverOnly ? "driver" : "guide",
+      cellNote: t.cellNote || "",
+      cellComments: t.comments || []
+    };
+  });
+
+  var contextJson = JSON.stringify({
+    guideFirstName: String(subscriber.fullName || subscriber.initials || "Guide").split(" ")[0],
+    date: dateIso,
+    duty: guideState.duty,
+    tours: tripFacts,
+    guideNotesColumnL: guideState.guideNotesColL || "",
+    weatherArea: isMountain ? "Kvaløya mountains" : "Tromsøya",
+    weather: wx,
+    kvaloyaBridgePeakGustMs: env.bridgePeakGustMs,
+    avalancheDangerLevel: env.avalancheDangerLevel
+  });
+
+  var prompt =
+    "You are a concise, practical outdoor operations assistant for Tromsø Outdoor guides in Arctic Norway.\n" +
+    "Write a friendly morning briefing message (2 to 3 short sentences, max 290 characters total, plain text with NO markdown, NO asterisks, NO bullet points) based strictly on this JSON:\n" +
+    contextJson + "\n\n" +
+    "Rules:\n" +
+    "- State today's trip(s), start time, guest count, and vehicle if known.\n" +
+    "- Give practical gear/weather prep from temperature, wind, and precipitation (e.g. goggles, extra gloves, waterproof shell).\n" +
+    "- Mention Kvaløya bridge gusts only if >= 18 m/s on a mountain trip, and avalanche level only if >= 3.\n" +
+    "- Highlight any important personal detail from cellComments or cellNote (e.g. dietary needs, ski sizes, special pickup, extra gear).\n" +
+    "- Do not invent any facts not present in the JSON.";
+
+  for (var m = 0; m < GEMINI_MODELS.length; m++) {
+    try {
+      var endpoint =
+        "https://generativelanguage.googleapis.com/v1beta/models/" +
+        GEMINI_MODELS[m] +
+        ":generateContent?key=" +
+        encodeURIComponent(apiKey);
+      var res = UrlFetchApp.fetch(endpoint, {
+        method: "post",
+        contentType: "application/json",
+        payload: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.35,
+            maxOutputTokens: 200
+          }
+        }),
+        muteHttpExceptions: true
+      });
+      if (res.getResponseCode() !== 200) continue;
+      var parsed = JSON.parse(res.getContentText("UTF-8"));
+      var candidate =
+        parsed &&
+        parsed.candidates &&
+        parsed.candidates[0] &&
+        parsed.candidates[0].content &&
+        parsed.candidates[0].content.parts &&
+        parsed.candidates[0].content.parts[0] &&
+        parsed.candidates[0].content.parts[0].text;
+      if (candidate && String(candidate).trim().length >= 25) {
+        var cleanMsg = String(candidate)
+          .replace(/[*_`#]+/g, "")
+          .replace(/\s+/g, " ")
+          .trim();
+        var title =
+          guideState.tours.length > 0
+            ? "Morning Briefing · " + guideState.tours[0].tourName
+            : "Morning Briefing";
+        return {
+          dateIso: dateIso,
+          initials: String(subscriber.initials || "").trim().toUpperCase(),
+          source: "ai",
+          title: title,
+          message: cleanMsg,
+          highlights: v2BuildBriefingHighlights(guideState, env),
+          generatedAt: new Date().toISOString()
+        };
+      }
+    } catch (gemErr) {}
+  }
+  return null;
+}
+
+function v2GenerateMorningBriefingForGuide(guideState, env, dateIso, subscriber) {
+  return (
+    v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscriber) ||
+    v2ComposeSmartRulesMorningBriefing(guideState, env, dateIso, subscriber)
+  );
+}
+
+function v2SendPushToGuideInitials(targetInitials, title, body, pushType, targetDateIso) {
+  var normTarget = String(targetInitials || "").trim().toUpperCase();
+  if (!normTarget) return { expoSent: 0, webSent: 0 };
+
+  var expoSent = 0;
+  var webSent = 0;
+
+  // 1. Expo Push (Android APK)
+  var expoSubs = loadPushSubscribers();
+  var expoKeys = Object.keys(expoSubs);
+  var expoMessages = [];
+  for (var i = 0; i < expoKeys.length; i++) {
+    var sub = expoSubs[expoKeys[i]];
+    if (!sub || !sub.token || String(sub.initials || "").trim().toUpperCase() !== normTarget) continue;
+    expoMessages.push({
+      to: sub.token,
+      sound: "default",
+      title: title,
+      body: body,
+      priority: "high",
+      channelId: "default",
+      data: {
+        type: pushType,
+        targetDateIso: targetDateIso
+      }
+    });
+  }
+
+  if (expoMessages.length > 0) {
+    try {
+      var expoRes = UrlFetchApp.fetch(EXPO_PUSH_URL, {
+        method: "post",
+        contentType: "application/json",
+        headers: { Accept: "application/json" },
+        payload: JSON.stringify(expoMessages),
+        muteHttpExceptions: true
+      });
+      if (expoRes.getResponseCode() >= 200 && expoRes.getResponseCode() < 300) {
+        expoSent = expoMessages.length;
+      }
+    } catch (expoErr) {}
+  }
+
+  // 2. Web Push / iPhone PWA (FCM v1)
+  var webSubs = loadWebPushSubscribers();
+  var webKeys = Object.keys(webSubs);
+  var matchingWebSubs = [];
+  for (var w = 0; w < webKeys.length; w++) {
+    var wSub = webSubs[webKeys[w]];
+    if (!wSub || !wSub.fcmToken || String(wSub.initials || "").trim().toUpperCase() !== normTarget) continue;
+    matchingWebSubs.push(wSub);
+  }
+
+  if (matchingWebSubs.length > 0) {
+    var accessToken = getFcmV1AccessToken();
+    if (accessToken) {
+      var staleWeb = [];
+      for (var m = 0; m < matchingWebSubs.length; m++) {
+        var ws = matchingWebSubs[m];
+        try {
+          var fcmRes = UrlFetchApp.fetch(FCM_SEND_URL, {
+            method: "post",
+            contentType: "application/json",
+            headers: {
+              Authorization: "Bearer " + accessToken,
+              Accept: "application/json"
+            },
+            payload: JSON.stringify({
+              message: {
+                token: ws.fcmToken,
+                data: {
+                  title: title,
+                  body: body,
+                  type: pushType,
+                  targetDateIso: targetDateIso
+                },
+                webpush: {
+                  headers: { Urgency: "high", TTL: "21600" }
+                }
+              }
+            }),
+            muteHttpExceptions: true
+          });
+          var code = fcmRes.getResponseCode();
+          var txt = fcmRes.getContentText();
+          if (code >= 200 && code < 300) {
+            webSent++;
+          } else if (code === 404 || txt.indexOf("UNREGISTERED") !== -1) {
+            staleWeb.push(ws.fcmToken);
+          }
+        } catch (webErr) {}
+      }
+
+      if (staleWeb.length > 0) {
+        var lock = LockService.getScriptLock();
+        lock.waitLock(10000);
+        try {
+          var latestWeb = loadWebPushSubscribers();
+          for (var s = 0; s < staleWeb.length; s++) delete latestWeb[staleWeb[s]];
+          saveWebPushSubscribers(latestWeb);
+        } finally {
+          lock.releaseLock();
+        }
+      }
+    }
+  }
+
+  return { expoSent: expoSent, webSent: webSent };
+}
+
+function v2CollectUniqueSubscribedGuides() {
+  var byInitials = {};
+  var expoSubs = loadPushSubscribers();
+  Object.keys(expoSubs).forEach(function(k) {
+    var s = expoSubs[k];
+    if (!s || !s.initials) return;
+    var key = String(s.initials).trim().toUpperCase();
+    if (!byInitials[key]) byInitials[key] = s;
+  });
+  var webSubs = loadWebPushSubscribers();
+  Object.keys(webSubs).forEach(function(k) {
+    var s = webSubs[k];
+    if (!s || !s.initials) return;
+    var key = String(s.initials).trim().toUpperCase();
+    if (!byInitials[key]) byInitials[key] = s;
+  });
+  return byInitials;
+}
+
+function v2LoadSheetBundle() {
+  var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  var sheet = ss.getSheets()[0];
+  if (!sheet) return null;
+  var lastRow = Math.min(sheet.getLastRow(), MAX_ROWS);
+  var lastCol = Math.min(sheet.getLastColumn(), MAX_COLS);
+  var range = sheet.getRange(1, 1, lastRow, lastCol);
+  var tabName = sheet.getName();
+  return {
+    tabName: tabName,
+    values: range.getValues(),
+    notes: range.getNotes(),
+    backgrounds: range.getBackgrounds(),
+    fontLines: range.getFontLines(),
+    commentsByRowCol: v2FetchAnchoredCommentsByRowCol(tabName)
+  };
+}
+
+function handleGetMorningBriefing(params) {
+  var initials = String((params && params.initials) || "").trim().toUpperCase();
+  if (!initials) {
+    return jsonOut({ status: "error", message: "Missing initials." });
+  }
+  var todayIso = String((params && params.dateIso) || "").trim() ||
+    Utilities.formatDate(new Date(), "Europe/Oslo", "yyyy-MM-dd");
+  var fullName = String((params && params.fullName) || "").trim();
+  var forceRefresh = String((params && params.refresh) || "") === "1";
+  var storeKey = todayIso + ":" + initials;
+
+  if (!forceRefresh) {
+    var cachedMap = loadJsonPropObject(MORNING_BRIEFINGS_PROP_KEY);
+    if (cachedMap[storeKey] && cachedMap[storeKey].message) {
+      return jsonOut({
+        status: "success",
+        format: "morning_briefing",
+        briefing: cachedMap[storeKey]
+      });
+    }
+  }
+
+  var bundle = v2LoadSheetBundle();
+  if (!bundle) {
+    return jsonOut({ status: "error", message: "Schedule sheet unavailable." });
+  }
+
+  var parts = todayIso.split("-");
+  var monthIdx = parseInt(parts[1], 10) - 1;
+  var dayNum = parseInt(parts[2], 10);
+  var monthName = MONTH_NAMES[monthIdx] || "";
+  var rowIdx = pushFindRowForOsloDate(bundle.values, monthName, dayNum);
+  if (rowIdx === -1) {
+    return jsonOut({ status: "success", format: "morning_briefing", briefing: null });
+  }
+
+  var subscriber = { initials: initials, fullName: fullName };
+  var guideState = v2ExtractRichGuideDayState(
+    bundle.values,
+    bundle.notes,
+    bundle.backgrounds,
+    bundle.fontLines,
+    bundle.commentsByRowCol,
+    rowIdx,
+    bundle.values[0] || [],
+    subscriber
+  );
+
+  if (guideState.duty === "day_off") {
+    return jsonOut({ status: "success", format: "morning_briefing", briefing: null });
+  }
+
+  var env = v2FetchBriefingEnvironment(todayIso);
+  var briefing = v2GenerateMorningBriefingForGuide(guideState, env, todayIso, subscriber);
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var all = loadJsonPropObject(MORNING_BRIEFINGS_PROP_KEY);
+    var keep = getRecentOsloDateSet(1);
+    var pruned = {};
+    Object.keys(all).forEach(function(k) {
+      if (keep[k.slice(0, 10)]) pruned[k] = all[k];
+    });
+    pruned[storeKey] = briefing;
+    saveJsonPropObject(MORNING_BRIEFINGS_PROP_KEY, pruned);
+  } finally {
+    lock.releaseLock();
+  }
+
+  return jsonOut({
+    status: "success",
+    format: "morning_briefing",
+    briefing: briefing
+  });
+}
+
+function sendMorningBriefingNotifications() {
+  var now = new Date();
+  var todayIso = Utilities.formatDate(now, "Europe/Oslo", "yyyy-MM-dd");
+  var monthIdx = parseInt(Utilities.formatDate(now, "Europe/Oslo", "M"), 10) - 1;
+  var dayNum = parseInt(Utilities.formatDate(now, "Europe/Oslo", "d"), 10);
+  var monthName = MONTH_NAMES[monthIdx] || "";
+
+  var guidesMap = v2CollectUniqueSubscribedGuides();
+  var guideKeys = Object.keys(guidesMap);
+  if (guideKeys.length === 0) {
+    Logger.log("No subscribers registered for Morning Briefing.");
+    return;
+  }
+
+  var bundle = v2LoadSheetBundle();
+  if (!bundle) return;
+  var rowIdx = pushFindRowForOsloDate(bundle.values, monthName, dayNum);
+  if (rowIdx === -1) {
+    Logger.log("Morning Briefing: row not found for " + todayIso);
+    return;
+  }
+
+  var env = v2FetchBriefingEnvironment(todayIso);
+  var sentMap = loadJsonPropObject(MORNING_BRIEFING_SENT_PROP_KEY);
+  var briefingsMap = loadJsonPropObject(MORNING_BRIEFINGS_PROP_KEY);
+  var newlySent = [];
+  var updatedBriefings = {};
+  var totalNotified = 0;
+
+  for (var i = 0; i < guideKeys.length; i++) {
+    var initials = guideKeys[i];
+    var sub = guidesMap[initials];
+    var dedupKey = todayIso + ":" + initials;
+    if (sentMap[dedupKey]) continue;
+
+    var guideState = v2ExtractRichGuideDayState(
+      bundle.values,
+      bundle.notes,
+      bundle.backgrounds,
+      bundle.fontLines,
+      bundle.commentsByRowCol,
+      rowIdx,
+      bundle.values[0] || [],
+      sub
+    );
+
+    if (guideState.duty === "day_off") continue;
+
+    var briefing = v2GenerateMorningBriefingForGuide(guideState, env, todayIso, sub);
+    updatedBriefings[dedupKey] = briefing;
+
+    var pushBody = briefing.message.length > 260
+      ? briefing.message.slice(0, 259) + "…"
+      : briefing.message;
+    var sent = v2SendPushToGuideInitials(
+      initials,
+      briefing.title,
+      pushBody,
+      "morning_briefing",
+      todayIso
+    );
+    if (sent.expoSent > 0 || sent.webSent > 0) {
+      newlySent.push(dedupKey);
+      totalNotified++;
+    }
+  }
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var keep = getRecentOsloDateSet(1);
+    var nextSent = {};
+    Object.keys(sentMap).forEach(function(k) {
+      if (keep[k.slice(0, 10)]) nextSent[k] = true;
+    });
+    for (var n = 0; n < newlySent.length; n++) nextSent[newlySent[n]] = true;
+    saveJsonPropObject(MORNING_BRIEFING_SENT_PROP_KEY, nextSent);
+
+    var nextBriefings = {};
+    Object.keys(briefingsMap).forEach(function(k) {
+      if (keep[k.slice(0, 10)]) nextBriefings[k] = briefingsMap[k];
+    });
+    Object.keys(updatedBriefings).forEach(function(k) {
+      nextBriefings[k] = updatedBriefings[k];
+    });
+    saveJsonPropObject(MORNING_BRIEFINGS_PROP_KEY, nextBriefings);
+  } finally {
+    lock.releaseLock();
+  }
+
+  Logger.log("Sent Morning Briefing to " + totalNotified + " guide(s) for " + todayIso + ".");
+}
+
+function v2SnapshotFromGuideDay(guideState) {
+  var tourMap = {};
+  for (var i = 0; i < guideState.allToursIncludingCanceled.length; i++) {
+    var t = guideState.allToursIncludingCanceled[i];
+    var tKey = String(t.colIndex);
+    tourMap[tKey] = {
+      name: t.tourName,
+      start: t.startLabel || "",
+      pax: t.guestCount || 0,
+      veh: t.vehicle || "",
+      status: t.statusColor || "open",
+      canceled: Boolean(t.isCanceled),
+      noteHash: t.cellNote || (t.comments && t.comments.length > 0)
+        ? computeMd5Hex((t.cellNote || "") + "|" + (t.comments || []).join("|")).slice(0, 8)
+        : ""
+    };
+  }
+  return {
+    duty: guideState.duty,
+    tours: tourMap
+  };
+}
+
+function v2DiffGuideDaySnapshots(prev, curr) {
+  var changes = [];
+  if (!prev || !curr) return changes;
+
+  var prevTours = prev.tours || {};
+  var currTours = curr.tours || {};
+  var allCols = {};
+  Object.keys(prevTours).forEach(function(k) { allCols[k] = true; });
+  Object.keys(currTours).forEach(function(k) { allCols[k] = true; });
+
+  Object.keys(allCols).forEach(function(col) {
+    var p = prevTours[col];
+    var c = currTours[col];
+
+    if (!p && c && !c.canceled) {
+      changes.push("New trip: " + c.name + (c.start ? " " + c.start : "") + (c.pax > 0 ? " (" + c.pax + " pax)" : ""));
+      return;
+    }
+    if (p && !p.canceled && (!c || c.canceled)) {
+      changes.push("Canceled/removed: " + p.name);
+      return;
+    }
+    if (!p || !c || c.canceled) return;
+
+    if (p.status !== "confirmed" && c.status === "confirmed") {
+      changes.push("Confirmed: " + c.name + (c.pax > 0 ? " (" + c.pax + " pax)" : ""));
+    }
+    if (p.pax !== c.pax) {
+      changes.push(c.name + " pax: " + p.pax + " → " + c.pax);
+    }
+    if (p.start !== c.start && c.start) {
+      changes.push(c.name + " time: " + (p.start || "TBD") + " → " + c.start);
+    }
+    if (p.veh !== c.veh && c.veh) {
+      changes.push(c.name + " vehicle: " + (p.veh || "none") + " → " + c.veh);
+    }
+    if (p.noteHash !== c.noteHash && c.noteHash) {
+      changes.push("New note/comment on " + c.name);
+    }
+  });
+
+  if (changes.length === 0 && prev.duty !== curr.duty) {
+    if (curr.duty === "day_off") {
+      changes.push("Status changed to Day Off");
+    } else if (prev.duty === "day_off") {
+      changes.push("Now on duty (" + curr.duty + ")");
+    }
+  }
+
+  return changes;
+}
+
+function checkAndSendScheduleChangeNotifications() {
+  var now = new Date();
+  var osloHour = parseInt(Utilities.formatDate(now, "Europe/Oslo", "H"), 10);
+  // Respect quiet night hours (23:00–06:00 Oslo); changes overnight are picked up at 06:00
+  if (osloHour < 6 || osloHour >= 23) return;
+
+  var guidesMap = v2CollectUniqueSubscribedGuides();
+  var guideKeys = Object.keys(guidesMap);
+  if (guideKeys.length === 0) return;
+
+  var bundle = v2LoadSheetBundle();
+  if (!bundle) return;
+
+  var targets = [];
+  for (var offset = 0; offset <= 1; offset++) {
+    var d = new Date(now.getTime() + offset * 86400000);
+    var dateIso = Utilities.formatDate(d, "Europe/Oslo", "yyyy-MM-dd");
+    var mIdx = parseInt(Utilities.formatDate(d, "Europe/Oslo", "M"), 10) - 1;
+    var dNum = parseInt(Utilities.formatDate(d, "Europe/Oslo", "d"), 10);
+    var rowIdx = pushFindRowForOsloDate(bundle.values, MONTH_NAMES[mIdx] || "", dNum);
+    if (rowIdx !== -1) {
+      targets.push({
+        dateIso: dateIso,
+        label: offset === 0 ? "Today" : "Tomorrow",
+        rowIdx: rowIdx
+      });
+    }
+  }
+  if (targets.length === 0) return;
+
+  var prevSnapshots = loadJsonPropObject(SCHEDULE_SNAPSHOT_PROP_KEY);
+  var nextSnapshots = {};
+  var keepDates = {};
+  targets.forEach(function(t) { keepDates[t.dateIso] = true; });
+
+  var sentCount = 0;
+
+  for (var tIdx = 0; tIdx < targets.length; tIdx++) {
+    var target = targets[tIdx];
+    for (var gIdx = 0; gIdx < guideKeys.length; gIdx++) {
+      var initials = guideKeys[gIdx];
+      var sub = guidesMap[initials];
+      var snapKey = target.dateIso + ":" + initials;
+
+      var state = v2ExtractRichGuideDayState(
+        bundle.values,
+        bundle.notes,
+        bundle.backgrounds,
+        bundle.fontLines,
+        bundle.commentsByRowCol,
+        target.rowIdx,
+        bundle.values[0] || [],
+        sub
+      );
+      var currSnap = v2SnapshotFromGuideDay(state);
+      nextSnapshots[snapKey] = currSnap;
+
+      var prevSnap = prevSnapshots[snapKey];
+      if (!prevSnap) {
+        // First time seeing this guide/date — seed baseline silently
+        continue;
+      }
+
+      var diffs = v2DiffGuideDaySnapshots(prevSnap, currSnap);
+      if (diffs.length === 0) continue;
+
+      var title = target.label + "'s Schedule Changed";
+      var body = diffs.slice(0, 3).join(" · ");
+      var res = v2SendPushToGuideInitials(
+        initials,
+        title,
+        body,
+        "schedule_change",
+        target.dateIso
+      );
+      if (res.expoSent > 0 || res.webSent > 0) {
+        sentCount++;
+      }
+    }
+  }
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    saveJsonPropObject(SCHEDULE_SNAPSHOT_PROP_KEY, nextSnapshots);
+  } finally {
+    lock.releaseLock();
+  }
+
+  if (sentCount > 0) {
+    Logger.log("Sent " + sentCount + " last-minute schedule change notification(s).");
+  }
+}
+
+/**
+ * Run ONCE in Apps Script Editor to schedule the daily 08:30 Europe/Oslo Morning Briefing push.
+ * Make sure your Apps Script Project Settings timezone is set to Europe/Oslo!
+ */
+function setupMorningBriefingTrigger() {
+  var existing = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < existing.length; i++) {
+    if (existing[i].getHandlerFunction() === "sendMorningBriefingNotifications") {
+      ScriptApp.deleteTrigger(existing[i]);
+    }
+  }
+  ScriptApp.newTrigger("sendMorningBriefingNotifications")
+    .timeBased()
+    .everyDays(1)
+    .atHour(8)
+    .nearMinute(30)
+    .inTimezone("Europe/Oslo")
+    .create();
+  Logger.log("Daily 08:30 Europe/Oslo Morning Briefing trigger created.");
+}
+
+/**
+ * Run ONCE in Apps Script Editor to monitor today & tomorrow's schedule every 15 minutes
+ * and push last-minute changes (canceled/added/pax/vehicle/time/notes).
+ */
+function setupScheduleChangeTrigger() {
+  var existing = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < existing.length; i++) {
+    if (existing[i].getHandlerFunction() === "checkAndSendScheduleChangeNotifications") {
+      ScriptApp.deleteTrigger(existing[i]);
+    }
+  }
+  ScriptApp.newTrigger("checkAndSendScheduleChangeNotifications")
+    .timeBased()
+    .everyMinutes(15)
+    .create();
+  Logger.log("15-minute Last-Minute Schedule Change trigger created.");
+}
+
+/**
+ * Convenience helper: sets up both v2.0 Batch 3 triggers (08:30 Morning Briefing + 15-min Schedule Change).
+ */
+function setupAllV2Triggers() {
+  setupMorningBriefingTrigger();
+  setupScheduleChangeTrigger();
+}
+
+/**
+ * Manual test helper in Apps Script Editor: generates & logs today's briefing for all subscribed guides
+ * without waiting for 08:30.
+ */
+function testMorningBriefingNow() {
+  var now = new Date();
+  var todayIso = Utilities.formatDate(now, "Europe/Oslo", "yyyy-MM-dd");
+  var monthIdx = parseInt(Utilities.formatDate(now, "Europe/Oslo", "M"), 10) - 1;
+  var dayNum = parseInt(Utilities.formatDate(now, "Europe/Oslo", "d"), 10);
+  var bundle = v2LoadSheetBundle();
+  var rowIdx = pushFindRowForOsloDate(bundle.values, MONTH_NAMES[monthIdx] || "", dayNum);
+  var env = v2FetchBriefingEnvironment(todayIso);
+  var guides = v2CollectUniqueSubscribedGuides();
+  Object.keys(guides).forEach(function(initials) {
+    var state = v2ExtractRichGuideDayState(
+      bundle.values,
+      bundle.notes,
+      bundle.backgrounds,
+      bundle.fontLines,
+      bundle.commentsByRowCol,
+      rowIdx,
+      bundle.values[0] || [],
+      guides[initials]
+    );
+    if (state.duty === "day_off") {
+      Logger.log(initials + ": Day off (skipped)");
+      return;
+    }
+    var b = v2GenerateMorningBriefingForGuide(state, env, todayIso, guides[initials]);
+    Logger.log(initials + " [" + b.source + "]: " + b.title + " — " + b.message);
+  });
+}
+
 
 
 

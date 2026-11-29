@@ -79,23 +79,39 @@ self.addEventListener('push', (event) => {
   const data = payload.data || {};
   const pushType = data.type || 'tomorrow_dispatch';
   const isTripReport = pushType === 'trip_report';
+  const isMorningBriefing = pushType === 'morning_briefing';
+  const isScheduleChange = pushType === 'schedule_change';
 
   const title =
     notif.title ||
     data.title ||
-    (isTripReport ? 'Post-Trip Report Reminder' : "Tomorrow's Schedule");
+    (isTripReport
+      ? 'Post-Trip Report Reminder'
+      : isMorningBriefing
+        ? 'Morning Briefing'
+        : isScheduleChange
+          ? 'Schedule Update'
+          : "Tomorrow's Schedule");
   const body =
     notif.body ||
     data.body ||
     (isTripReport
       ? 'Tap to submit your post-trip report.'
-      : 'Tap to view your updated schedule.');
+      : isMorningBriefing
+        ? 'Tap to read your morning briefing and weather prep.'
+        : isScheduleChange
+          ? 'Your schedule was updated. Tap to review.'
+          : 'Tap to view your updated schedule.');
 
   const tag = isTripReport
     ? data.tourKey
       ? `to-guides-trip-report-${data.tourKey}`
       : 'to-guides-trip-report'
-    : 'to-guides-tomorrow-dispatch';
+    : isMorningBriefing
+      ? `to-guides-morning-briefing-${data.targetDateIso || 'today'}`
+      : isScheduleChange
+        ? `to-guides-schedule-change-${data.targetDateIso || 'update'}`
+        : 'to-guides-tomorrow-dispatch';
 
   event.waitUntil(
     self.registration.showNotification(title, {
