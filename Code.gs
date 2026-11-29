@@ -2478,6 +2478,7 @@ function handleSubmitBugReport(body) {
 var MORNING_BRIEFINGS_PROP_KEY = "MORNING_BRIEFINGS_V1";
 var MORNING_BRIEFING_SENT_PROP_KEY = "MORNING_BRIEFING_SENT_V1";
 var SCHEDULE_SNAPSHOT_PROP_KEY = "SCHEDULE_SNAPSHOT_V1";
+var ENABLE_SCHEDULE_CHANGE_PUSH = false;
 var GEMINI_API_KEY_PROP = "GEMINI_API_KEY";
 var GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash"];
 var MET_BRIEFING_UA = "TOGuides/2.0.0 (https://to-guides.pages.dev; guide@tromsooutdoor.no)";
@@ -3426,6 +3427,7 @@ function v2DiffGuideDaySnapshots(prev, curr) {
 }
 
 function checkAndSendScheduleChangeNotifications() {
+  if (!ENABLE_SCHEDULE_CHANGE_PUSH) return;
   var now = new Date();
   var osloHour = parseInt(Utilities.formatDate(now, "Europe/Oslo", "H"), 10);
   // Respect quiet night hours (23:00–06:00 Oslo); changes overnight are picked up at 06:00
@@ -3540,16 +3542,24 @@ function setupMorningBriefingTrigger() {
   Logger.log("Daily 08:30 Europe/Oslo Morning Briefing trigger created.");
 }
 
-/**
- * Run ONCE in Apps Script Editor to monitor today & tomorrow's schedule every 15 minutes
- * and push last-minute changes (canceled/added/pax/vehicle/time/notes).
- */
-function setupScheduleChangeTrigger() {
+function disableScheduleChangeTrigger() {
   var existing = ScriptApp.getProjectTriggers();
   for (var i = 0; i < existing.length; i++) {
     if (existing[i].getHandlerFunction() === "checkAndSendScheduleChangeNotifications") {
       ScriptApp.deleteTrigger(existing[i]);
     }
+  }
+  Logger.log("Last-Minute Schedule Change trigger disabled.");
+}
+
+/**
+ * Run ONCE in Apps Script Editor if you later enable ENABLE_SCHEDULE_CHANGE_PUSH = true.
+ */
+function setupScheduleChangeTrigger() {
+  disableScheduleChangeTrigger();
+  if (!ENABLE_SCHEDULE_CHANGE_PUSH) {
+    Logger.log("ENABLE_SCHEDULE_CHANGE_PUSH is false — trigger not created.");
+    return;
   }
   ScriptApp.newTrigger("checkAndSendScheduleChangeNotifications")
     .timeBased()
@@ -3559,11 +3569,12 @@ function setupScheduleChangeTrigger() {
 }
 
 /**
- * Convenience helper: sets up both v2.0 Batch 3 triggers (08:30 Morning Briefing + 15-min Schedule Change).
+ * Convenience helper: sets up the daily 08:30 Morning Briefing trigger
+ * (and ensures the disabled Schedule Change trigger is removed).
  */
 function setupAllV2Triggers() {
   setupMorningBriefingTrigger();
-  setupScheduleChangeTrigger();
+  disableScheduleChangeTrigger();
 }
 
 /**
