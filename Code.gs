@@ -2711,22 +2711,10 @@ function v2ExtractRichGuideDayState(values, notes, backgrounds, fontLines, comme
   };
 }
 
-function v2SummarizeMetPointForDate(lat, lon, dateIso) {
-  try {
-    var url =
-      "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=" +
-      lat +
-      "&lon=" +
-      lon;
-    var res = UrlFetchApp.fetch(url, {
-      method: "get",
-      headers: { "User-Agent": MET_BRIEFING_UA },
-      muteHttpExceptions: true
-    });
-    if (res.getResponseCode() !== 200) return null;
-    var json = JSON.parse(res.getContentText("UTF-8"));
-    var series = (json && json.properties && json.properties.timeseries) || [];
+function v2SummarizeMetSeriesForDate(series, dateIso) {
+  if (!Array.isArray(series) || series.length === 0) return null;
 
+  function summarizeItems(items) {
     var minT = null;
     var maxT = null;
     var maxWind = 0;
@@ -2734,16 +2722,9 @@ function v2SummarizeMetPointForDate(lat, lon, dateIso) {
     var totalPrecip = 0;
     var count = 0;
 
-    for (var i = 0; i < series.length; i++) {
-      var item = series[i];
-      if (!item || !item.time) continue;
-      var d = new Date(item.time);
-      var itemDate = Utilities.formatDate(d, "Europe/Oslo", "yyyy-MM-dd");
-      if (itemDate !== dateIso) continue;
-      var hr = parseInt(Utilities.formatDate(d, "Europe/Oslo", "H"), 10);
-      if (hr < 8 || hr > 17) continue;
-
-      var inst = item.data && item.data.instant && item.data.instant.details;
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      var inst = item && item.data && item.data.instant && item.data.instant.details;
       if (!inst) continue;
       if (typeof inst.air_temperature === "number") {
         if (minT === null || inst.air_temperature < minT) minT = inst.air_temperature;
@@ -2762,7 +2743,7 @@ function v2SummarizeMetPointForDate(lat, lon, dateIso) {
       count++;
     }
 
-    if (count === 0) return null;
+    if (count === 0 || minT === null) return null;
     return {
       minTempC: Math.round(minT * 10) / 10,
       maxTempC: Math.round(maxT * 10) / 10,
@@ -2770,41 +2751,96 @@ function v2SummarizeMetPointForDate(lat, lon, dateIso) {
       maxGustMs: Math.round(Math.max(maxGust, maxWind) * 10) / 10,
       totalPrecipMm: Math.round(totalPrecip * 10) / 10
     };
-  } catch (err) {
-    return null;
   }
-}
 
-function v2FetchAvalancheDanger(dateIso) {
-  try {
-    var url =
-      "https://api01.nve.no/hydrology/forecast/avalanche/v6.3.0/api/AvalancheWarningByRegion/Simple/3011/2/" +
-      dateIso +
-      "/" +
-      dateIso;
-    var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
-    if (res.getResponseCode() !== 200) return null;
-    var arr = JSON.parse(res.getContentText("UTF-8"));
-    if (Array.isArray(arr) && arr.length > 0 && arr[0] && arr[0].DangerLevel) {
-      var lvl = parseInt(arr[0].DangerLevel, 10);
-      return isFinite(lvl) && lvl > 0 ? lvl : null;
+  var daytimeItems = [];
+  var sameDateItems = [];
+  for (var i = 0; i < series.length; i++) {
+    var item = series[i];
+    if (!item || !item.time) continue;
+    var d = new Date(item.time);
+    var itemDate = Utilities.formatDate(d, "Europe/Oslo", "yyyy-MM-dd");
+    if (itemDate !== dateIso) continue;
+    sameDateItems.push(item);
+    var hr = parseInt(Utilities.formatDate(d, "Europe/Oslo", "H"), 10);
+    if (hr >= 8 && hr <= 17) {
+      daytimeItems.push(item);
     }
-  } catch (err) {}
-  return null;
+  }
+
+  if (daytimeItems.length > 0) return summarizeItems(daytimeItems);
+  if (sameDateItems.length > 0) return summarizeItems(sameDateItems);
+  return summarizeItems(series.slice(0, 3));
 }
 
 function v2FetchBriefingEnvironment(dateIso) {
-  var cacheKey = "briefing_env_v1_" + dateIso;
+  var cacheKey = "briefing_env_v2_" + dateIso;
   var cache = CacheService.getScriptCache();
   try {
     var cached = cache.get(cacheKey);
     if (cached) return JSON.parse(cached);
   } catch (e) {}
 
-  var tromso = v2SummarizeMetPointForDate(69.6497, 18.9577, dateIso);
-  var kvaloya = v2SummarizeMetPointForDate(69.6650, 18.4970, dateIso);
-  var bridge = v2SummarizeMetPointForDate(69.6910, 18.9020, dateIso);
-  var avalancheLevel = v2FetchAvalancheDanger(dateIso);
+  var reqs = [
+    {
+      url: "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=69.6497&lon=18.9577",
+      method: "get",
+      headers: { "User-Agent": MET_BRIEFING_UA },
+      muteHttpExceptions: true
+    },
+    {
+      url: "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=69.6650&lon=18.4970",
+      method: "get",
+      headers: { "User-Agent": MET_BRIEFING_UA },
+      muteHttpExceptions: true
+    },
+    {
+      url: "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=69.6910&lon=18.9020",
+      method: "get",
+      headers: { "User-Agent": MET_BRIEFING_UA },
+      muteHttpExceptions: true
+    },
+    {
+      url:
+        "https://api01.nve.no/hydrology/forecast/avalanche/v6.3.0/api/AvalancheWarningByRegion/Simple/3011/2/" +
+        dateIso +
+        "/" +
+        dateIso,
+      method: "get",
+      muteHttpExceptions: true
+    }
+  ];
+
+  var tromso = null;
+  var kvaloya = null;
+  var bridge = null;
+  var avalancheLevel = null;
+
+  try {
+    var responses = UrlFetchApp.fetchAll(reqs);
+    function parseMet(res) {
+      if (!res || res.getResponseCode() !== 200) return null;
+      try {
+        var j = JSON.parse(res.getContentText("UTF-8"));
+        return v2SummarizeMetSeriesForDate(j && j.properties && j.properties.timeseries, dateIso);
+      } catch (e) {
+        return null;
+      }
+    }
+    tromso = parseMet(responses[0]);
+    kvaloya = parseMet(responses[1]);
+    bridge = parseMet(responses[2]);
+
+    if (responses[3] && responses[3].getResponseCode() === 200) {
+      try {
+        var arr = JSON.parse(responses[3].getContentText("UTF-8"));
+        if (Array.isArray(arr) && arr.length > 0 && arr[0] && arr[0].DangerLevel) {
+          var lvl = parseInt(arr[0].DangerLevel, 10);
+          if (isFinite(lvl) && lvl > 0) avalancheLevel = lvl;
+        }
+      } catch (avErr) {}
+    }
+  } catch (fetchAllErr) {}
 
   var env = {
     tromso: tromso,
@@ -3004,6 +3040,8 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
       };
       if (modelName.indexOf("2.5") !== -1) {
         genConfig.thinkingConfig = { thinkingBudget: 0 };
+      } else if (modelName.indexOf("3.") !== -1) {
+        genConfig.thinkingConfig = { thinkingLevel: "minimal" };
       }
       var res = UrlFetchApp.fetch(endpoint, {
         method: "post",
@@ -3015,6 +3053,19 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
         muteHttpExceptions: true
       });
       var code = res.getResponseCode();
+      if (code === 400 && genConfig.thinkingConfig) {
+        delete genConfig.thinkingConfig;
+        res = UrlFetchApp.fetch(endpoint, {
+          method: "post",
+          contentType: "application/json",
+          payload: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: genConfig
+          }),
+          muteHttpExceptions: true
+        });
+        code = res.getResponseCode();
+      }
       if (code !== 200) {
         Logger.log("Gemini " + modelName + " HTTP " + code + ": " + String(res.getContentText("UTF-8") || "").slice(0, 180));
         if (code === 404 && !triedAutoDiscover && m === modelsToTry.length - 1) {
@@ -3670,18 +3721,26 @@ function setupAllV2Triggers() {
   disableScheduleChangeTrigger();
 }
 
-/**
- * Manual test helper in Apps Script Editor: generates & logs today's briefing for all subscribed guides
- * without waiting for 08:30.
- */
-function testMorningBriefingNow() {
-  var now = new Date();
-  var todayIso = Utilities.formatDate(now, "Europe/Oslo", "yyyy-MM-dd");
-  var monthIdx = parseInt(Utilities.formatDate(now, "Europe/Oslo", "M"), 10) - 1;
-  var dayNum = parseInt(Utilities.formatDate(now, "Europe/Oslo", "d"), 10);
+function v2RunMorningBriefingTestForOffset(dayOffset) {
+  var t0 = Date.now();
+  var targetDate = new Date(Date.now() + dayOffset * 86400000);
+  var dateIso = Utilities.formatDate(targetDate, "Europe/Oslo", "yyyy-MM-dd");
+  var monthIdx = parseInt(Utilities.formatDate(targetDate, "Europe/Oslo", "M"), 10) - 1;
+  var dayNum = parseInt(Utilities.formatDate(targetDate, "Europe/Oslo", "d"), 10);
   var bundle = v2LoadSheetBundle();
+  var tSheet = Date.now();
   var rowIdx = pushFindRowForOsloDate(bundle.values, MONTH_NAMES[monthIdx] || "", dayNum);
-  var env = v2FetchBriefingEnvironment(todayIso);
+  var env = v2FetchBriefingEnvironment(dateIso);
+  var tEnv = Date.now();
+  Logger.log(
+    "Test " + dateIso + " timings -> sheet: " + ((tSheet - t0) / 1000).toFixed(1) +
+    "s, weather/varsom: " + ((tEnv - tSheet) / 1000).toFixed(1) +
+    "s | env: " + JSON.stringify(env)
+  );
+  if (rowIdx === -1) {
+    Logger.log("Row not found for " + dateIso);
+    return;
+  }
   var guides = v2CollectUniqueSubscribedGuides();
   Object.keys(guides).forEach(function(initials) {
     var state = v2ExtractRichGuideDayState(
@@ -3698,9 +3757,28 @@ function testMorningBriefingNow() {
       Logger.log(initials + ": Day off (skipped)");
       return;
     }
-    var b = v2GenerateMorningBriefingForGuide(state, env, todayIso, guides[initials]);
-    Logger.log(initials + " [" + b.source + "]: " + b.title + " — " + b.message);
+    var tAi = Date.now();
+    var b = v2GenerateMorningBriefingForGuide(state, env, dateIso, guides[initials]);
+    Logger.log(
+      initials + " [" + b.source + ", " + ((Date.now() - tAi) / 1000).toFixed(1) + "s]: " +
+      b.title + " — " + b.message
+    );
   });
+}
+
+/**
+ * Manual test helper in Apps Script Editor: generates & logs today's briefing for all subscribed guides
+ * without waiting for 08:30 (does not send push notifications).
+ */
+function testMorningBriefingNow() {
+  v2RunMorningBriefingTestForOffset(0);
+}
+
+/**
+ * Manual test helper: previews tomorrow's full 08:00-17:00 weather + schedule briefing (great for evening testing).
+ */
+function testMorningBriefingForTomorrow() {
+  v2RunMorningBriefingTestForOffset(1);
 }
 
 
