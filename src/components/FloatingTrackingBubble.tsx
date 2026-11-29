@@ -26,12 +26,15 @@ export function FloatingTrackingBubble({ hidden = false, onPress }: Props) {
     effectiveAltitudeM,
     distanceAlongTrackKm,
     elapsedSeconds,
+    isReturning,
+    returnProgressPct,
   } = useTracking();
 
   if (!trackingActive || !trackedRoute || hidden) return null;
 
-  const primaryValue =
-    trackedRoute.trackingMode === 'distance'
+  const primaryValue = isReturning
+    ? `↓${returnProgressPct}%`
+    : trackedRoute.trackingMode === 'distance'
       ? `${distanceAlongTrackKm.toFixed(1)}k`
       : effectiveAltitudeM !== null
         ? `${effectiveAltitudeM}m`
@@ -40,9 +43,15 @@ export function FloatingTrackingBubble({ hidden = false, onPress }: Props) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel="Return to active GPS tracking"
+      accessibilityLabel={
+        isReturning ? 'Return to active GPS return tracking' : 'Return to active GPS tracking'
+      }
       onPress={onPress}
-      style={({ pressed }) => [styles.bubble, pressed && styles.pressed]}
+      style={({ pressed }) => [
+        styles.bubble,
+        isReturning && styles.bubbleReturning,
+        pressed && styles.pressed,
+      ]}
     >
       <Text style={styles.primaryText}>{primaryValue}</Text>
       <Text style={styles.timeText}>{formatElapsedCompact(elapsedSeconds)}</Text>
@@ -69,6 +78,9 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.5,
     shadowRadius: 6,
     zIndex: 50,
+  },
+  bubbleReturning: {
+    backgroundColor: colors.success,
   },
   primaryText: {
     color: colors.background,

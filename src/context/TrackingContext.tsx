@@ -29,6 +29,11 @@ import {
   type TrackingSample,
 } from '../services/backgroundTracking';
 import { colors } from '../theme';
+import {
+  calculateReturnProgress,
+  estimateReturnEta,
+  type ReturnEtaEstimate,
+} from '../utils/returnPacing';
 
 const TROMSO_DEFAULT_GEOID_OFFSET_M = -32;
 const ASKED_BG_LOCATION_KEY = 'pref:asked_bg_location_v1';
@@ -58,6 +63,16 @@ export interface TrackingContextValue {
   trailStartedAt: Date | null;
   elapsedSeconds: number;
   progressPct: number;
+  isReturning: boolean;
+  returnStartedAt: Date | null;
+  turnaroundDistanceKm: number | null;
+  turnaroundElevationM: number | null;
+  returnProgressPct: number;
+  getReturnEta: (
+    route: ActivityRoute,
+    tourEndMinutes: number | null,
+    now: Date
+  ) => ReturnEtaEstimate | null;
   evaluateGatesForRoute: (
     route: ActivityRoute,
     tourStartMinutes: number | null,
@@ -65,6 +80,8 @@ export interface TrackingContextValue {
   ) => { gates: GateEvaluation[]; isProjectedStart: boolean };
   startTracking: (route: ActivityRoute) => Promise<void>;
   stopTracking: () => Promise<void>;
+  startReturnNow: () => void;
+  cancelReturnMode: () => void;
   calibrateAtParking: (route: ActivityRoute) => void;
   toggleManualGate: (gateId: string) => void;
 }
@@ -99,6 +116,10 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
   const [trailStartedAt, setTrailStartedAt] = useState<Date | null>(null);
   const [autoGatesReached, setAutoGatesReached] = useState<Record<string, Date>>({});
   const [manualGatesReached, setManualGatesReached] = useState<Record<string, Date>>({});
+  const [isReturning, setIsReturning] = useState(false);
+  const [returnStartedAt, setReturnStartedAt] = useState<Date | null>(null);
+  const [turnaroundDistanceKm, setTurnaroundDistanceKm] = useState<number | null>(null);
+  const [turnaroundElevationM, setTurnaroundElevationM] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const watcherRef = useRef<Location.LocationSubscription | null>(null);
@@ -152,6 +173,24 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
         setIsCalibrated(session.isCalibrated);
         setAutoGatesReached(isoMapToDates(session.autoGatesReached));
         setManualGatesReached(isoMapToDates(session.manualGatesReached));
+        const restoredReturning = Boolean(session.isReturning);
+        setIsReturning(restoredReturning);
+        if (restoredReturning && session.returnStartedAtIso) {
+          const retDate = new Date(session.returnStartedAtIso);
+          setReturnStartedAt(Number.isNaN(retDate.getTime()) ? new Date() : retDate);
+        } else {
+          setReturnStartedAt(null);
+        }
+        setTurnaroundDistanceKm(
+          typeof session.turnaroundDistanceKm === 'number'
+            ? session.turnaroundDistanceKm
+            : null
+        );
+        setTurnaroundElevationM(
+          typeof session.turnaroundElevationM === 'number'
+            ? session.turnaroundElevationM
+            : null
+        );
         setTrackingActive(true);
 
         try {
@@ -196,6 +235,10 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
       isCalibrated,
       autoGatesReached: datesMapToIso(autoGatesReached),
       manualGatesReached: datesMapToIso(manualGatesReached),
+      isReturning,
+      returnStartedAtIso: returnStartedAt ? returnStartedAt.toISOString() : null,
+      turnaroundDistanceKm,
+      turnaroundElevationM,
     });
   }, [
     trackingActive,
@@ -205,6 +248,10 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
     isCalibrated,
     autoGatesReached,
     manualGatesReached,
+    isReturning,
+    returnStartedAt,
+    turnaroundDistanceKm,
+    turnaroundElevationM,
   ]);
 
   const rawAltitudeM =
@@ -239,7 +286,7 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
   }, [sample, trackedRoute]);
 
   useEffect(() => {
-    if (!trackingActive || !sample || !trackedRoute) return;
+    if (!trackingActive || isReturning || !sample || !trackedRoute) return;
 
     const nearRoute =
       trackMatch.distanceOffRouteMeters === null || trackMatch.distanceOffRouteMeters <= 400;
@@ -271,6 +318,7 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
     }
   }, [
     trackingActive,
+    isReturning,
     sample,
     trackedRoute,
     trackMatch,
@@ -299,6 +347,10 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
       setNowMs(startNow.getTime());
       setAutoGatesReached({});
       setManualGatesReached({});
+      setIsReturning(false);
+      setReturnStartedAt(null);
+      setTurnaroundDistanceKm(null);
+      setTurnaroundElevationM(null);
       setIsCalibrated(false);
       setAltitudeOffset(TROMSO_DEFAULT_GEOID_OFFSET_M);
       setTrackingActive(true);
@@ -394,8 +446,46 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
     setTrailStartedAt(null);
     setAutoGatesReached({});
     setManualGatesReached({});
+    setIsReturning(false);
+    setReturnStartedAt(null);
+    setTurnaroundDistanceKm(null);
+    setTurnaroundElevationM(null);
     await clearTrackingSession();
   }, [stopForegroundWatcher]);
+
+  const startReturnNow = useCallback(() => {
+    if (!trackingActive || !trackedRoute) return;
+    const nowDate = new Date();
+    setIsReturning(true);
+    setReturnStartedAt(nowDate);
+    setNowMs(nowDate.getTime());
+
+    const capturedDist =
+      trackMatch.distanceAlongTrackKm > 0.1
+        ? Number(trackMatch.distanceAlongTrackKm.toFixed(2))
+        : null;
+    setTurnaroundDistanceKm(capturedDist);
+
+    const curEle = effectiveAltitudeM ?? trackMatch.nearestTrackEleM;
+    const capturedEle =
+      curEle !== null && curEle > trackedRoute.trailhead.elevationMeters + 15
+        ? Math.round(curEle)
+        : null;
+    setTurnaroundElevationM(capturedEle);
+  }, [
+    trackingActive,
+    trackedRoute,
+    trackMatch.distanceAlongTrackKm,
+    trackMatch.nearestTrackEleM,
+    effectiveAltitudeM,
+  ]);
+
+  const cancelReturnMode = useCallback(() => {
+    setIsReturning(false);
+    setReturnStartedAt(null);
+    setTurnaroundDistanceKm(null);
+    setTurnaroundElevationM(null);
+  }, []);
 
   const calibrateAtParking = useCallback(
     (route: ActivityRoute) => {
@@ -437,6 +527,64 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
     const curEle = effectiveAltitudeM ?? startEle;
     return Math.round(Math.min(100, Math.max(0, ((curEle - startEle) / span) * 100)));
   }, [trackingActive, trackedRoute, trackMatch.distanceAlongTrackKm, effectiveAltitudeM]);
+
+  const returnProgressPct = useMemo(() => {
+    if (!trackingActive || !trackedRoute || !isReturning) return 0;
+    return calculateReturnProgress({
+      trackingMode: trackedRoute.trackingMode,
+      trailheadElevationM: trackedRoute.trailhead.elevationMeters,
+      summitElevationM: trackedRoute.summit?.elevationMeters ?? null,
+      totalDistanceKm: trackedRoute.totalDistanceKm,
+      turnaroundDistanceKm,
+      turnaroundElevationM,
+      currentDistanceKm: trackMatch.distanceAlongTrackKm,
+      currentElevationM: effectiveAltitudeM ?? trackMatch.nearestTrackEleM,
+    }).progressPct;
+  }, [
+    trackingActive,
+    trackedRoute,
+    isReturning,
+    turnaroundDistanceKm,
+    turnaroundElevationM,
+    trackMatch.distanceAlongTrackKm,
+    trackMatch.nearestTrackEleM,
+    effectiveAltitudeM,
+  ]);
+
+  const getReturnEta = useCallback(
+    (route: ActivityRoute, tourEndMinutes: number | null, now: Date): ReturnEtaEstimate | null => {
+      if (!trackingActive || trackedRouteId !== route.id || !isReturning || !returnStartedAt) {
+        return null;
+      }
+      return estimateReturnEta({
+        trackingMode: route.trackingMode,
+        trailheadElevationM: route.trailhead.elevationMeters,
+        summitElevationM: route.summit?.elevationMeters ?? null,
+        totalDistanceKm: route.totalDistanceKm,
+        backAtParkingBeforeEndMinutes: route.backAtParkingBeforeEndMinutes ?? 0,
+        turnaroundDistanceKm,
+        turnaroundElevationM,
+        currentDistanceKm: trackMatch.distanceAlongTrackKm,
+        currentElevationM: effectiveAltitudeM ?? trackMatch.nearestTrackEleM,
+        trailStartedAt,
+        returnStartedAt,
+        now,
+        tourEndMinutes,
+      });
+    },
+    [
+      trackingActive,
+      trackedRouteId,
+      isReturning,
+      returnStartedAt,
+      turnaroundDistanceKm,
+      turnaroundElevationM,
+      trackMatch.distanceAlongTrackKm,
+      trackMatch.nearestTrackEleM,
+      effectiveAltitudeM,
+      trailStartedAt,
+    ]
+  );
 
   const evaluateGatesForRoute = useCallback(
     (route: ActivityRoute, tourStartMinutes: number | null, now: Date) => {
@@ -545,9 +693,17 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
     trailStartedAt,
     elapsedSeconds,
     progressPct,
+    isReturning,
+    returnStartedAt,
+    turnaroundDistanceKm,
+    turnaroundElevationM,
+    returnProgressPct,
+    getReturnEta,
     evaluateGatesForRoute,
     startTracking,
     stopTracking,
+    startReturnNow,
+    cancelReturnMode,
     calibrateAtParking,
     toggleManualGate,
   };

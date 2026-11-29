@@ -7,18 +7,21 @@ import {
   View,
 } from 'react-native';
 import {
+  Download,
   Flag,
+  Map as MapIcon,
   Navigation,
   Play,
+  RotateCcw,
   Square,
 } from 'lucide-react-native';
 
 import { TrailProgressBar } from '../components/TrailProgressBar';
-import { CONFIG } from '../config';
 import { useActiveTour } from '../context/ActiveTourContext';
 import { useTracking } from '../context/TrackingContext';
 import { colors, sharedStyles, touchTarget } from '../theme';
 import { formatClock } from '../utils/format';
+import { exportRouteGpx, openRouteInNorgeskart } from '../utils/gpxExport';
 
 function formatElapsed(seconds: number): string {
   const hrs = Math.floor(seconds / 3600);
@@ -45,9 +48,16 @@ export function TrackingScreen() {
     distanceOffRouteMeters,
     trailStartedAt,
     elapsedSeconds,
+    isReturning,
+    returnStartedAt,
+    turnaroundDistanceKm,
+    turnaroundElevationM,
+    getReturnEta,
     evaluateGatesForRoute,
     startTracking,
     stopTracking,
+    startReturnNow,
+    cancelReturnMode,
     calibrateAtParking,
     toggleManualGate,
   } = useTracking();
@@ -55,28 +65,37 @@ export function TrackingScreen() {
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), CONFIG.weather.refreshIntervalMs);
+    const timer = setInterval(() => setNow(new Date()), 15000);
     return () => clearInterval(timer);
   }, []);
 
   const activeForThisRoute = trackingActive && trackedRoute?.id === activeRoute.id;
+  const returningForThisRoute = activeForThisRoute && isReturning;
   const { gates, isProjectedStart } = evaluateGatesForRoute(
     activeRoute,
     activeAssignment?.startMinutes ?? null,
     now
   );
+  const returnEta = returningForThisRoute
+    ? getReturnEta(activeRoute, activeAssignment?.endMinutes ?? null, now)
+    : null;
+  const destinationLabel = activeRoute.driveMinutesEachWay === 0 ? 'Shop' : 'Car';
 
   return (
     <ScrollView style={sharedStyles.screen} contentContainerStyle={sharedStyles.content}>
       {/* Route Header */}
       <View style={styles.headerCard}>
         <View style={styles.headerTop}>
-          <Navigation color={colors.accent} size={20} />
+          <Navigation color={returningForThisRoute ? colors.success : colors.accent} size={20} />
           <Text style={styles.headerTitle}>{activeRoute.name}</Text>
           {activeForThisRoute ? (
             <View style={styles.gpsLivePill}>
               <Text style={styles.gpsLiveText}>
-                {backgroundServiceActive ? 'BG LIVE' : 'GPS LIVE'}
+                {returningForThisRoute
+                  ? 'RETURNING'
+                  : backgroundServiceActive
+                    ? 'BG LIVE'
+                    : 'GPS LIVE'}
               </Text>
             </View>
           ) : null}
@@ -84,12 +103,15 @@ export function TrackingScreen() {
         <Text style={styles.returnText}>{activeRoute.returnNote}</Text>
       </View>
 
-      {/* Progress Bar (0% -> 100% Summit / Turning Point) */}
+      {/* Progress Bar (Outbound 0%->100% or Return 0%->100%) */}
       <TrailProgressBar
         route={activeRoute}
         currentDistanceKm={activeForThisRoute ? distanceAlongTrackKm : 0}
         currentElevationM={activeForThisRoute ? effectiveAltitudeM : null}
         gpsActive={activeForThisRoute}
+        isReturning={returningForThisRoute}
+        turnaroundDistanceKm={turnaroundDistanceKm}
+        turnaroundElevationM={turnaroundElevationM}
       />
 
       {/* Merged Start / Stop Tracking Button */}
@@ -132,6 +154,100 @@ export function TrackingScreen() {
         </View>
       )}
 
+      {/* Early-Turnaround Return Mode Button or Active Return Card */}
+      {activeForThisRoute && !returningForThisRoute ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={startReturnNow}
+          style={({ pressed }) => [touchTarget, styles.btnStartReturn, pressed && styles.pressed]}
+        >
+          <RotateCcw color={colors.background} size={20} />
+          <View style={styles.btnStartReturnCopy}>
+            <Text style={styles.btnStartReturnTitle}>Heading Back Now (Start Return)</Text>
+            <Text style={styles.btnStartReturnSub}>
+              Turn around early from current spot & track ETA to {destinationLabel.toLowerCase()}
+            </Text>
+          </View>
+        </Pressable>
+      ) : null}
+
+      {returningForThisRoute && returnEta ? (
+        <View style={styles.returnCard}>
+          <View style={styles.returnCardTop}>
+            <Text style={styles.returnCardTitle}>
+              RETURN MODE · BACK TO {destinationLabel.toUpperCase()}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={cancelReturnMode}
+              style={({ pressed }) => [styles.undoReturnBtn, pressed && styles.pressed]}
+            >
+              <Text style={styles.undoReturnText}>Switch to Outbound</Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.returnMetricsRow}>
+            <View style={styles.returnMetricBox}>
+              <Text style={styles.returnMetricLabel}>ETA AT {destinationLabel.toUpperCase()}</Text>
+              <Text style={styles.returnMetricVal}>
+                {returnEta.status === 'arrived'
+                  ? 'Arrived'
+                  : `~${formatClock(returnEta.estimatedArrivalTime)}`}
+              </Text>
+              <Text style={styles.returnMetricSub}>
+                {returnEta.status === 'arrived'
+                  ? `At ${destinationLabel.toLowerCase()}`
+                  : `~${returnEta.estimatedMinutesRemaining} min left`}
+              </Text>
+            </View>
+
+            <View style={styles.returnMetricBox}>
+              <Text style={styles.returnMetricLabel}>REMAINING</Text>
+              <Text style={styles.returnMetricVal}>
+                {activeRoute.trackingMode === 'distance'
+                  ? `${(returnEta.remainingDistanceKm ?? 0).toFixed(1)} km`
+                  : `${returnEta.remainingDropM ?? 0} m`}
+              </Text>
+              <Text style={styles.returnMetricSub}>
+                {activeRoute.trackingMode === 'distance' ? 'back along track' : 'vertical drop'}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.returnFooterRow}>
+            <Text style={styles.returnAnchorText}>
+              Turned at{' '}
+              {activeRoute.trackingMode === 'distance'
+                ? `${(turnaroundDistanceKm ?? activeRoute.totalDistanceKm).toFixed(1)} km`
+                : `${turnaroundElevationM ?? activeRoute.summit?.elevationMeters ?? activeRoute.trailhead.elevationMeters}m`}
+              {returnStartedAt ? ` (${formatClock(returnStartedAt)})` : ''}
+            </Text>
+
+            {returnEta.bufferMinutes !== null ? (
+              <View
+                style={[
+                  styles.bufferPill,
+                  returnEta.status === 'late' && styles.bufferPillLate,
+                  returnEta.status === 'tight' && styles.bufferPillTight,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.bufferPillText,
+                    returnEta.status === 'late' && styles.bufferPillTextLate,
+                    returnEta.status === 'tight' && styles.bufferPillTextTight,
+                  ]}
+                >
+                  {returnEta.bufferMinutes >= 0
+                    ? `${returnEta.bufferMinutes}m buffer`
+                    : `+${Math.abs(returnEta.bufferMinutes)}m late`}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        </View>
+      ) : null}
+
       {/* Live Telemetry */}
       {activeForThisRoute ? (
         <View style={styles.statsRow}>
@@ -171,6 +287,29 @@ export function TrackingScreen() {
       ) : null}
 
       {gpsError ? <Text style={styles.errorText}>{gpsError}</Text> : null}
+
+      {/* Offline Topo Map & GPX Export */}
+      <View style={styles.mapActionsRow}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => void openRouteInNorgeskart(activeRoute)}
+          style={({ pressed }) => [touchTarget, styles.mapActionBtn, pressed && styles.pressed]}
+        >
+          <MapIcon color={colors.accentSoft} size={18} />
+          <Text style={styles.mapActionText}>Open Norgeskart</Text>
+        </Pressable>
+
+        {activeRoute.track.length > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => void exportRouteGpx(activeRoute)}
+            style={({ pressed }) => [touchTarget, styles.mapActionBtn, pressed && styles.pressed]}
+          >
+            <Download color={colors.accentSoft} size={18} />
+            <Text style={styles.mapActionText}>Download .gpx</Text>
+          </Pressable>
+        ) : null}
+      </View>
 
       {/* Checkpoint Gates */}
       <Text style={sharedStyles.sectionTitle}>Checkpoints & Turnaround</Text>
@@ -301,6 +440,89 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   btnDangerText: { color: colors.text, fontSize: 15, fontWeight: '800' },
+  btnStartReturn: {
+    flexDirection: 'row',
+    gap: 12,
+    backgroundColor: colors.success,
+    borderRadius: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  btnStartReturnCopy: { flex: 1, gap: 2 },
+  btnStartReturnTitle: { color: colors.background, fontSize: 16, fontWeight: '900' },
+  btnStartReturnSub: { color: '#052E16', fontSize: 12, fontWeight: '700' },
+  returnCard: {
+    backgroundColor: '#022C22',
+    borderColor: colors.success,
+    borderWidth: 1.5,
+    borderRadius: 16,
+    padding: 14,
+    gap: 12,
+  },
+  returnCardTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  returnCardTitle: {
+    color: colors.success,
+    fontSize: 11,
+    fontWeight: '900',
+    letterSpacing: 0.5,
+    flex: 1,
+  },
+  undoReturnBtn: {
+    backgroundColor: '#064E3B',
+    borderColor: colors.success,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    minHeight: 34,
+    justifyContent: 'center',
+  },
+  undoReturnText: { color: colors.text, fontSize: 12, fontWeight: '800' },
+  returnMetricsRow: { flexDirection: 'row', gap: 10 },
+  returnMetricBox: {
+    flex: 1,
+    backgroundColor: '#09090B',
+    borderColor: '#065F46',
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  returnMetricLabel: { color: colors.textSecondary, fontSize: 10, fontWeight: '800' },
+  returnMetricVal: { color: colors.text, fontSize: 20, fontWeight: '900', marginTop: 2 },
+  returnMetricSub: { color: '#A7F3D0', fontSize: 11, fontWeight: '700', marginTop: 1 },
+  returnFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  returnAnchorText: { color: '#D1FAE5', fontSize: 12, fontWeight: '700', flex: 1 },
+  bufferPill: {
+    backgroundColor: '#064E3B',
+    borderColor: colors.success,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  bufferPillTight: {
+    backgroundColor: '#78350F',
+    borderColor: colors.warning,
+  },
+  bufferPillLate: {
+    backgroundColor: '#7F1D1D',
+    borderColor: colors.danger,
+  },
+  bufferPillText: { color: colors.success, fontSize: 12, fontWeight: '900' },
+  bufferPillTextTight: { color: colors.warning },
+  bufferPillTextLate: { color: '#FCA5A5' },
   statsRow: { flexDirection: 'row', gap: 8 },
   statBox: {
     flex: 1,
@@ -317,6 +539,18 @@ const styles = StyleSheet.create({
   statSub: { color: colors.textSecondary, fontSize: 11 },
   offRouteText: { color: colors.textSecondary, fontSize: 12, textAlign: 'center' },
   errorText: { color: colors.danger, fontSize: 14, fontWeight: '700' },
+  mapActionsRow: { flexDirection: 'row', gap: 10 },
+  mapActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    gap: 8,
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+  },
+  mapActionText: { color: colors.text, fontSize: 14, fontWeight: '800' },
   gatesList: { gap: 10 },
   gateRow: {
     flexDirection: 'row',

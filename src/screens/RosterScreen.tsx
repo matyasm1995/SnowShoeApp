@@ -43,6 +43,7 @@ import {
   type ManifestGuest,
   type ManifestTourSheet,
 } from '../utils/iticketManifestParser';
+import { calculateClassicSkiSizing } from '../utils/skiSizing';
 
 function showFeedback(title: string, message: string) {
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
@@ -57,12 +58,19 @@ export function RosterScreen() {
     assignments,
     selectedAssignmentIdx,
     activeAssignment,
+    activeRoute,
     selectedDate,
     tourKey,
     selectAssignment,
     shiftDate,
     resetToToday,
   } = useActiveTour();
+
+  const isSkiTour = activeAssignment
+    ? activeAssignment.activity === 'ski' ||
+      activeAssignment.tourCategory === 'ski' ||
+      activeAssignment.tourName.toLowerCase().includes('ski')
+    : activeRoute.category === 'ski';
 
   const roster = useRoster(tourKey);
 
@@ -505,6 +513,9 @@ export function RosterScreen() {
                 .filter(Boolean)
                 .join(' · ');
               const pax = guest.partySize || 1;
+              const skiSizing = isSkiTour
+                ? calculateClassicSkiSizing(guest.height, guest.weight)
+                : null;
 
               return (
                 <View
@@ -553,6 +564,11 @@ export function RosterScreen() {
                         <Text style={styles.guestSpecs} numberOfLines={1}>
                           {specs || 'Tap to add sizes or notes'}
                         </Text>
+                        {skiSizing ? (
+                          <Text style={styles.skiSizingText} numberOfLines={1}>
+                            Skis ~{skiSizing.skiCm} cm · Poles ~{skiSizing.poleCm} cm
+                          </Text>
+                        ) : null}
                       </View>
 
                       {guest.medicalNotes ? (
@@ -667,6 +683,14 @@ export function RosterScreen() {
                           />
                         </View>
                       </View>
+                      {skiSizing ? (
+                        <View style={styles.skiSizingBanner}>
+                          <Text style={styles.skiSizingBannerText}>
+                            Beginner Classic (Madshus Voss): Skis ~{skiSizing.skiCm} cm · Poles ~
+                            {skiSizing.poleCm} cm
+                          </Text>
+                        </View>
+                      ) : null}
                       <View style={styles.expandedBottomRow}>
                         <View style={styles.medInputWrap}>
                           <Field
@@ -1016,6 +1040,16 @@ const styles = StyleSheet.create({
   },
   paxBadgeText: { color: colors.accentSoft, fontSize: 11, fontWeight: '800' },
   guestSpecs: { color: colors.textSecondary, fontSize: 12, fontWeight: '600' },
+  skiSizingText: { color: colors.ice, fontSize: 12, fontWeight: '800', marginTop: 2 },
+  skiSizingBanner: {
+    backgroundColor: colors.iceDarkBg,
+    borderColor: colors.ice,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  skiSizingBannerText: { color: colors.ice, fontSize: 12, fontWeight: '800' },
   callBtn: {
     width: 34,
     height: 34,

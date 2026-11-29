@@ -19,9 +19,11 @@ import {
   ChevronRight,
   ClipboardList,
   Clock,
+  Download,
   ExternalLink,
   FileText,
   FileWarning,
+  Map as MapIcon,
   MapPin,
   MessageSquare,
   Mountain,
@@ -58,6 +60,7 @@ import {
   type WeatherAlertItem,
 } from '../services/alertsService';
 import { summarizeForecastWindow } from '../services/weatherService';
+import { exportRouteGpx, openRouteInNorgeskart } from '../utils/gpxExport';
 import { colors, sharedStyles, touchTarget } from '../theme';
 import {
   calculateWindChill,
@@ -804,7 +807,7 @@ export function TourOverviewScreen() {
         </Pressable>
       ) : null}
 
-      {/* 8. GPS Tracking Button */}
+      {/* 8. GPS Tracking & Offline Map / GPX Export */}
       {activeRoute.hasActiveTracking ? (
         <Pressable
           onPress={() => navigation.navigate('Tracking')}
@@ -819,6 +822,30 @@ export function TourOverviewScreen() {
           </View>
           <ChevronRight color={colors.background} size={22} />
         </Pressable>
+      ) : null}
+
+      {activeRoute.track.length > 0 || activeRoute.hasActiveTracking ? (
+        <View style={styles.mapActionsRow}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => void openRouteInNorgeskart(activeRoute)}
+            style={({ pressed }) => [touchTarget, styles.mapActionBtn, pressed && styles.pressed]}
+          >
+            <MapIcon color={colors.accentSoft} size={18} />
+            <Text style={styles.mapActionText}>Open in Norgeskart</Text>
+          </Pressable>
+
+          {activeRoute.track.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => void exportRouteGpx(activeRoute)}
+              style={({ pressed }) => [touchTarget, styles.mapActionBtn, pressed && styles.pressed]}
+            >
+              <Download color={colors.accentSoft} size={18} />
+              <Text style={styles.mapActionText}>Download .gpx</Text>
+            </Pressable>
+          ) : null}
+        </View>
       ) : null}
 
       {/* 9. Custom & Editable Equipment Checklist */}
@@ -1302,6 +1329,18 @@ const styles = StyleSheet.create({
   trackingBtnCopy: { flex: 1 },
   trackingBtnTitle: { color: colors.background, fontSize: 15, fontWeight: '800' },
   trackingBtnSub: { color: colors.background, fontSize: 11, fontWeight: '700', opacity: 0.85 },
+  mapActionsRow: { flexDirection: 'row', gap: 10 },
+  mapActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    gap: 8,
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+  },
+  mapActionText: { color: colors.text, fontSize: 13, fontWeight: '800' },
   checklistHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',

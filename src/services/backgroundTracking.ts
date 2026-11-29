@@ -23,6 +23,10 @@ export interface PersistedTrackingSession {
   isCalibrated: boolean;
   autoGatesReached: Record<string, string>;
   manualGatesReached: Record<string, string>;
+  isReturning?: boolean;
+  returnStartedAtIso?: string | null;
+  turnaroundDistanceKm?: number | null;
+  turnaroundElevationM?: number | null;
 }
 
 type SampleListener = (sample: TrackingSample) => void;

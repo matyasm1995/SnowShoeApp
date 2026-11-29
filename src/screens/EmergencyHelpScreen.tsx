@@ -1,5 +1,5 @@
 import * as Location from 'expo-location';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -7,17 +7,37 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { ExternalLink, FileWarning, MapPin, Phone, RefreshCw, ShieldAlert } from 'lucide-react-native';
+import {
+  ExternalLink,
+  FileWarning,
+  MapPin,
+  MessageSquare,
+  Phone,
+  RefreshCw,
+  ShieldAlert,
+} from 'lucide-react-native';
 
 import { CONFIG } from '../config';
 import { useActiveTour } from '../context/ActiveTourContext';
 import { useTracking } from '../context/TrackingContext';
 import { ASSIST_STEPS, CORE_CONTACTS } from '../data/contacts';
 import { colors, sharedStyles, touchTarget } from '../theme';
+import {
+  buildGoogleMapsPinUrl,
+  buildNorgeskartUrl,
+  latLonToUtm,
+} from '../utils/coordinates';
+
+const OFFICE_SMS_TARGETS = [
+  { id: 'office', label: 'Office', phone: '97575875' },
+  { id: 'tomas', label: 'Tomas', phone: '45583744' },
+  { id: 'magne', label: 'Magne', phone: '41581501' },
+] as const;
 
 function formatDecimal(lat: number, lon: number): string {
   const ns = lat >= 0 ? 'N' : 'S';
@@ -51,10 +71,13 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 export function EmergencyHelpScreen() {
-  const { activeRoute, activeAssignment } = useActiveTour();
+  const { activeRoute, activeAssignment, profile } = useActiveTour();
   const { trackedRoute } = useTracking();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [selectedSmsTargetId, setSelectedSmsTargetId] = useState<
+    (typeof OFFICE_SMS_TARGETS)[number]['id']
+  >('office');
   const [coords, setCoords] = useState<{
     lat: number;
     lon: number;
@@ -230,6 +253,58 @@ export function EmergencyHelpScreen() {
 
   const contextRoute = trackedRoute ?? (activeAssignment ? activeRoute : null);
 
+  const utm = useMemo(
+    () => (coords ? latLonToUtm(coords.lat, coords.lon) : null),
+    [coords]
+  );
+
+  const selectedSmsTarget =
+    OFFICE_SMS_TARGETS.find((t) => t.id === selectedSmsTargetId) ?? OFFICE_SMS_TARGETS[0];
+
+  const handleSmsOffice = async () => {
+    const guideName = (profile.fullName || profile.initials || 'Guide').trim();
+    const lines: string[] = [`TO Guide Position (${guideName})`];
+
+    if (contextRoute) {
+      const pax = activeAssignment ? ` · ${activeAssignment.guestCount} pax` : '';
+      lines.push(`Tour: ${contextRoute.name} (${contextRoute.area})${pax}`);
+    }
+
+    if (coords) {
+      lines.push(`GPS: ${coords.lat.toFixed(5)}, ${coords.lon.toFixed(5)}`);
+      if (utm) {
+        lines.push(`UTM: ${utm.formatted}`);
+      }
+      const altText = coords.altM !== null ? `~${coords.altM}m` : 'n/a';
+      const accText = coords.accuracyM !== null ? `±${coords.accuracyM}m` : 'n/a';
+      lines.push(`Alt: ${altText} · Acc: ${accText}`);
+      lines.push(`Maps: ${buildGoogleMapsPinUrl(coords.lat, coords.lon)}`);
+      lines.push(`Norgeskart: ${buildNorgeskartUrl(coords.lat, coords.lon)}`);
+    } else {
+      lines.push('GPS: no satellite fix yet');
+    }
+
+    const body = lines.join('\n');
+    const separator = Platform.OS === 'ios' ? '&' : '?';
+    const smsUrl = `sms:${selectedSmsTarget.phone}${separator}body=${encodeURIComponent(body)}`;
+
+    try {
+      await Linking.openURL(smsUrl);
+    } catch {
+      try {
+        await Share.share({
+          title: `Position for ${selectedSmsTarget.label}`,
+          message: body,
+        });
+      } catch {
+        Alert.alert(
+          'SMS Unavailable',
+          `Send manually to ${selectedSmsTarget.label} (${selectedSmsTarget.phone}):\n\n${body}`
+        );
+      }
+    }
+  };
+
   return (
     <ScrollView style={sharedStyles.screen} contentContainerStyle={sharedStyles.content}>
       {/* 1. Live GPS Position */}
@@ -249,6 +324,11 @@ export function EmergencyHelpScreen() {
               {toDegreesMinutesSeconds(coords.lat, 'N', 'S')} ·{' '}
               {toDegreesMinutesSeconds(coords.lon, 'E', 'W')}
             </Text>
+            {utm ? (
+              <Text style={styles.coordUtm} selectable>
+                UTM: {utm.formatted}
+              </Text>
+            ) : null}
             <View style={styles.metaRow}>
               <View style={styles.metaPill}>
                 <Text style={styles.metaLabel}>ALTITUDE</Text>
@@ -302,7 +382,7 @@ export function EmergencyHelpScreen() {
         </View>
       ) : null}
 
-      {/* 3. Call 113 & Hjelp 113 */}
+      {/* 3. Call 113, Hjelp 113 & SMS Position to Office */}
       <Pressable
         accessibilityRole="button"
         onPress={() => void dial('113')}
@@ -323,6 +403,62 @@ export function EmergencyHelpScreen() {
         <ShieldAlert color={colors.text} size={22} />
         <Text style={styles.appBtnText}>Open Official Hjelp 113 App</Text>
       </Pressable>
+
+      <View style={styles.smsCard}>
+        <Text style={styles.smsHeading}>SMS POSITION TO OFFICE</Text>
+        <View style={styles.smsTargetsRow}>
+          {OFFICE_SMS_TARGETS.map((target) => {
+            const active = target.id === selectedSmsTarget.id;
+            return (
+              <Pressable
+                key={target.id}
+                accessibilityRole="button"
+                onPress={() => setSelectedSmsTargetId(target.id)}
+                style={({ pressed }) => [
+                  styles.smsTargetPill,
+                  active && styles.smsTargetPillActive,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.smsTargetLabel,
+                    active && styles.smsTargetLabelActive,
+                  ]}
+                >
+                  {target.label}
+                </Text>
+                <Text
+                  style={[
+                    styles.smsTargetPhone,
+                    active && styles.smsTargetPhoneActive,
+                  ]}
+                >
+                  {target.phone}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => void handleSmsOffice()}
+          style={({ pressed }) => [touchTarget, styles.smsBtn, pressed && styles.pressed]}
+        >
+          <MessageSquare color={colors.background} size={20} />
+          <View style={styles.smsBtnCopy}>
+            <Text style={styles.smsBtnTitle}>
+              SMS Position to {selectedSmsTarget.label}
+            </Text>
+            <Text style={styles.smsBtnSub}>
+              {coords
+                ? 'Includes Decimal, UTM, Maps & Norgeskart links'
+                : 'GPS pending — sends tour info immediately'}
+            </Text>
+          </View>
+        </Pressable>
+      </View>
 
       {/* 4. ASSIST Accident Protocol */}
       <Text style={sharedStyles.sectionTitle}>In Case of Accident (ASSIST)</Text>
@@ -407,6 +543,7 @@ const styles = StyleSheet.create({
   coordBody: { gap: 6 },
   coordBig: { color: colors.text, fontSize: 22, fontWeight: '900' },
   coordDms: { color: '#FECACA', fontSize: 15, fontWeight: '700' },
+  coordUtm: { color: colors.ice, fontSize: 14, fontWeight: '800', letterSpacing: 0.3 },
   metaRow: { flexDirection: 'row', gap: 10, marginTop: 6 },
   metaPill: {
     flex: 1,
@@ -455,6 +592,67 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   appBtnText: { color: colors.text, fontSize: 16, fontWeight: '800' },
+  smsCard: {
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 14,
+    gap: 10,
+  },
+  smsHeading: {
+    color: colors.textSecondary,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  smsTargetsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  smsTargetPill: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: '#09090B',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 6,
+    paddingVertical: 6,
+  },
+  smsTargetPillActive: {
+    backgroundColor: colors.accentDarkBg,
+    borderColor: colors.accent,
+  },
+  smsTargetLabel: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  smsTargetLabelActive: {
+    color: colors.accentSoft,
+  },
+  smsTargetPhone: {
+    color: colors.textSecondary,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  smsTargetPhoneActive: {
+    color: colors.text,
+  },
+  smsBtn: {
+    flexDirection: 'row',
+    gap: 12,
+    backgroundColor: colors.accent,
+    borderRadius: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  smsBtnCopy: { flex: 1, gap: 2 },
+  smsBtnTitle: { color: colors.background, fontSize: 16, fontWeight: '900' },
+  smsBtnSub: { color: '#082F49', fontSize: 12, fontWeight: '700' },
   assistList: { gap: 10 },
   assistRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   assistBadge: {
