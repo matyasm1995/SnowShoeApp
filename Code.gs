@@ -1076,7 +1076,7 @@ function pushSplitDriverClause(cellText) {
   };
 }
 
-function pushBuildNotificationForGuide(headerRow, row, fontLineRow, subscriber, dayLabel, syncedClock) {
+function pushBuildNotificationForGuide(headerRow, row, fontLineRow, subscriber, dayLabel, syncedClock, values) {
   var initials = String(subscriber.initials || "").trim();
   var tours = [];
 
@@ -1297,19 +1297,23 @@ function sendDailyTomorrowNotifications() {
   for (var i = 0; i < tokens.length; i++) {
     var sub = subs[tokens[i]];
     if (!sub || !sub.token || !sub.initials) continue;
-    var msg = pushBuildNotificationForGuide(headerRow, row, fontLineRow, sub, dayLabel, syncedClock);
-    messages.push({
-      to: sub.token,
-      sound: "default",
-      priority: "high",
-      channelId: "default",
-      title: msg.title,
-      body: msg.body,
-      data: {
-        type: "tomorrow_dispatch",
-        targetDateIso: tomorrowIso
-      }
-    });
+    try {
+      var msg = pushBuildNotificationForGuide(headerRow, row, fontLineRow, sub, dayLabel, syncedClock, values);
+      messages.push({
+        to: sub.token,
+        sound: "default",
+        priority: "high",
+        channelId: "default",
+        title: msg.title,
+        body: msg.body,
+        data: {
+          type: "tomorrow_dispatch",
+          targetDateIso: tomorrowIso
+        }
+      });
+    } catch (guideErr) {
+      Logger.log("Tomorrow Expo notification error for " + sub.initials + ": " + guideErr);
+    }
   }
 
   var staleTokens = [];
@@ -1353,7 +1357,7 @@ function sendDailyTomorrowNotifications() {
   Logger.log("Sent " + messages.length + " Expo (Android) tomorrow notifications for " + tomorrowIso + ".");
 
   // Also send FCM HTTP v1 Web Push notifications for iPhone PWA / Web guides
-  sendDailyWebPushNotifications(headerRow, row, fontLineRow, dayLabel, syncedClock, tomorrowIso);
+  sendDailyWebPushNotifications(headerRow, row, fontLineRow, dayLabel, syncedClock, tomorrowIso, values);
 }
 
 // ============================================================================
@@ -1503,7 +1507,7 @@ function getFcmV1AccessToken() {
   return tokenJson.access_token;
 }
 
-function sendDailyWebPushNotifications(headerRow, row, fontLineRow, dayLabel, syncedClock, tomorrowIso) {
+function sendDailyWebPushNotifications(headerRow, row, fontLineRow, dayLabel, syncedClock, tomorrowIso, values) {
   var webSubs = loadWebPushSubscribers();
   var webTokens = Object.keys(webSubs);
   if (webTokens.length === 0) {
@@ -1521,45 +1525,49 @@ function sendDailyWebPushNotifications(headerRow, row, fontLineRow, dayLabel, sy
     var sub = webSubs[webTokens[i]];
     if (!sub || !sub.fcmToken || !sub.initials) continue;
 
-    var msg = pushBuildNotificationForGuide(headerRow, row, fontLineRow, sub, dayLabel, syncedClock);
-    var fcmPayload = {
-      message: {
-        token: sub.fcmToken,
-        data: {
-          title: msg.title,
-          body: msg.body,
-          type: "tomorrow_dispatch",
-          targetDateIso: tomorrowIso
-        },
-        webpush: {
-          headers: {
-            Urgency: "high",
-            TTL: "43200"
+    try {
+      var msg = pushBuildNotificationForGuide(headerRow, row, fontLineRow, sub, dayLabel, syncedClock, values);
+      var fcmPayload = {
+        message: {
+          token: sub.fcmToken,
+          data: {
+            title: msg.title,
+            body: msg.body,
+            type: "tomorrow_dispatch",
+            targetDateIso: tomorrowIso
+          },
+          webpush: {
+            headers: {
+              Urgency: "high",
+              TTL: "43200"
+            }
           }
         }
-      }
-    };
+      };
 
-    var res = UrlFetchApp.fetch(FCM_SEND_URL, {
-      method: "post",
-      contentType: "application/json",
-      headers: {
-        Authorization: "Bearer " + accessToken,
-        Accept: "application/json"
-      },
-      payload: JSON.stringify(fcmPayload),
-      muteHttpExceptions: true
-    });
+      var res = UrlFetchApp.fetch(FCM_SEND_URL, {
+        method: "post",
+        contentType: "application/json",
+        headers: {
+          Authorization: "Bearer " + accessToken,
+          Accept: "application/json"
+        },
+        payload: JSON.stringify(fcmPayload),
+        muteHttpExceptions: true
+      });
 
-    var code = res.getResponseCode();
-    var text = res.getContentText();
-    if (code >= 200 && code < 300) {
-      sentCount++;
-    } else {
-      Logger.log("FCM Web Push HTTP " + code + " for " + sub.initials + ": " + text);
-      if (code === 404 || text.indexOf("UNREGISTERED") !== -1) {
-        staleWebTokens.push(sub.fcmToken);
+      var code = res.getResponseCode();
+      var text = res.getContentText();
+      if (code >= 200 && code < 300) {
+        sentCount++;
+      } else {
+        Logger.log("FCM Web Push HTTP " + code + " for " + sub.initials + ": " + text);
+        if (code === 404 || text.indexOf("UNREGISTERED") !== -1) {
+          staleWebTokens.push(sub.fcmToken);
+        }
       }
+    } catch (webGuideErr) {
+      Logger.log("Tomorrow Web Push error for " + sub.initials + ": " + webGuideErr);
     }
   }
 
