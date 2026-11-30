@@ -600,39 +600,58 @@ function normalizeShipCellValue(rawVal: string): string {
 export function detectVehiclesInText(text: string): string[] {
   if (!text) return [];
   const regex =
-    /\b(?:carav?elle\s*#?\s*([234])|c([234])|(carav?elle)|(minibus)|(taxi)|(bus))\b/gi;
-  const found: string[] = [];
-  const seen = new Set<string>();
+    /\b(?:carav?elle\s*#?\s*([234])|c([234])|(carav?elle)|(minibus)|(maxi[\s-]?taxis?)|(taxis?)|(bus))(?:\s+\b(up|down)\b(?:\s*(?:&|\/|\+|and)\s*\b(up|down)\b)?)?\b/gi;
+  const order: string[] = [];
+  const dirByBase = new Map<string, Set<'up' | 'down'>>();
   let hasNumberedCaravelle = false;
 
   let match: RegExpExecArray | null;
   while ((match = regex.exec(text)) !== null) {
-    let label: string | null = null;
+    let base: string | null = null;
     if (match[1] || match[2]) {
       const num = match[1] || match[2];
-      label = `Caravelle #${num}`;
+      base = `Caravelle #${num}`;
       hasNumberedCaravelle = true;
     } else if (match[3]) {
-      label = 'Caravelle';
+      base = 'Caravelle';
     } else if (match[4]) {
-      label = 'Minibus';
+      base = 'Minibus';
     } else if (match[5]) {
-      label = 'Taxi';
+      base = 'Maxi Taxi';
     } else if (match[6]) {
-      label = 'Bus';
+      base = 'Taxi';
+    } else if (match[7]) {
+      base = 'Bus';
     }
 
-    if (label && !seen.has(label)) {
-      seen.add(label);
-      found.push(label);
+    if (!base) continue;
+
+    if (!dirByBase.has(base)) {
+      dirByBase.set(base, new Set());
+      order.push(base);
     }
+
+    const dirs = dirByBase.get(base)!;
+    const d1 = (match[8] || '').toLowerCase();
+    const d2 = (match[9] || '').toLowerCase();
+    if (d1 === 'up' || d1 === 'down') dirs.add(d1);
+    if (d2 === 'up' || d2 === 'down') dirs.add(d2);
   }
 
   // If a specific Caravelle #2/#3/#4 is already listed, don't duplicate generic "Caravelle"
-  if (hasNumberedCaravelle && seen.has('Caravelle')) {
-    return found.filter((v) => v !== 'Caravelle');
-  }
-  return found;
+  const filteredBases =
+    hasNumberedCaravelle && dirByBase.has('Caravelle')
+      ? order.filter((v) => v !== 'Caravelle')
+      : order;
+
+  return filteredBases.map((base) => {
+    const dirs = dirByBase.get(base)!;
+    if (dirs.size === 1) {
+      const onlyDir = Array.from(dirs)[0]!;
+      return `${base} (${onlyDir})`;
+    }
+    return base;
+  });
 }
 
 function detectVehicleInText(text: string): string | null {
@@ -1302,7 +1321,7 @@ export function findUpcomingDaysOff(
 }
 
 const NON_GUIDE_TOKENS = new Set([
-  'c2', 'c3', 'c4', 'caravelle', 'carvelle', 'minibus', 'taxi', 'bus', 'van',
+  'c2', 'c3', 'c4', 'caravelle', 'carvelle', 'minibus', 'taxi', 'taxis', 'maxitaxi', 'maxi', 'bus', 'van',
   'drive', 'drives', 'driver', 'drivers', 'driving', 'guide', 'guides',
   'up', 'down',
   'pax', 'kai', 'prostneset', 'breivika', 'radisson', 'shop',
@@ -1912,9 +1931,13 @@ export function parseCompanyDayOperations(
           : parsedRoles.drivers.length > 0
             ? parsedRoles.drivers.join('/')
             : displayTourName.slice(0, 18);
-      const timeTag = startLabel ? ` (${startLabel})` : '';
       for (const vName of tourVehicles) {
-        addVehicleEntry(vName, `${guideTag}${timeTag}`);
+        const dirMatch = /\s*\((up|down)\)$/i.exec(vName);
+        const baseName = dirMatch ? vName.slice(0, dirMatch.index).trim() : vName;
+        const dirTag = dirMatch ? dirMatch[1]!.toLowerCase() : null;
+        const metaParts = [startLabel, dirTag].filter(Boolean);
+        const metaTag = metaParts.length > 0 ? ` (${metaParts.join(', ')})` : '';
+        addVehicleEntry(baseName, `${guideTag}${metaTag}`);
       }
     }
 
