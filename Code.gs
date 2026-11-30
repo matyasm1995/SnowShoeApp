@@ -1031,15 +1031,38 @@ function pushFindStaffCol(headerRow, subscriber, values) {
 
 function pushSplitDriverClause(cellText) {
   var driverChunks = [];
-  var nonDriverWords = {
+  var nonDriverAnyCase = {
     minibus: true, caravelle: true, carvelle: true, taxi: true, bus: true, van: true,
-    no: true, a: true, the: true, our: true, extra: true, own: true, private: true
+    c2: true, c3: true, c4: true, pax: true, up: true, down: true,
+    drive: true, drives: true, driver: true, drivers: true, driving: true,
+    guide: true, guides: true
+  };
+  var nonDriverLowerOnly = {
+    go: true, be: true, is: true, "in": true, on: true, or: true, by: true, of: true,
+    it: true, us: true, we: true, my: true, me: true, so: true, "do": true, "if": true,
+    ok: true, no: true, at: true, as: true, an: true, am: true, a: true,
+    set: true, get: true, put: true, run: true, cut: true, let: true, pay: true,
+    buy: true, see: true, sit: true, lie: true, lay: true, top: true, way: true,
+    far: true, all: true, not: true, and: true, "for": true, the: true, but: true,
+    now: true, out: true, off: true, too: true, any: true, big: true, end: true,
+    add: true, eat: true, use: true, mix: true, fix: true, own: true, act: true,
+    dry: true, tie: true, low: true, mid: true, sub: true,
+    pick: true, drop: true, meet: true, walk: true, head: true, come: true, take: true,
+    wait: true, stay: true, turn: true, move: true, step: true, look: true, slow: true,
+    cool: true, warm: true, shut: true, hold: true, pull: true, push: true, fall: true,
+    calm: true, hand: true, send: true, back: true, both: true, half: true, full: true,
+    next: true, last: true, just: true, only: true, also: true, then: true, when: true,
+    from: true, "with": true, our: true, extra: true, "private": true
   };
   var guideText = String(cellText || "").replace(
-    /([A-Za-zÆØÅæøå]{2,}(?:\s*(?:\/|\+|&)\s*[A-Za-zÆØÅæøå]{2,})*)\s+\b(?:drives?|driver|driving)\b/gi,
+    /([A-Za-zÆØÅæøå]{2,}(?:\s*(?:\/|\+|&)\s*[A-Za-zÆØÅæøå]{2,})*)\s+(?:\b(?:drives?|driver|driving)\b(?:\s+\b(?:up|down)\b)?|\b(?:up|down)\b)(?:\s*(?:&|\/|\+|and)\s*\b(?:up|down)\b)?/gi,
     function(fullMatch, groupRaw) {
       var parts = String(groupRaw || "").split(/[^A-Za-zÆØÅæøå]+/).filter(function(t) {
-        return t.length >= 2 && !nonDriverWords[t.toLowerCase()];
+        if (t.length < 2) return false;
+        var low = t.toLowerCase();
+        if (nonDriverAnyCase[low]) return false;
+        if (t === low && nonDriverLowerOnly[low]) return false;
+        return true;
       });
       if (parts.length === 0) return fullMatch;
       driverChunks.push(parts.join("/"));

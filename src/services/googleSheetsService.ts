@@ -1304,6 +1304,7 @@ export function findUpcomingDaysOff(
 const NON_GUIDE_TOKENS = new Set([
   'c2', 'c3', 'c4', 'caravelle', 'carvelle', 'minibus', 'taxi', 'bus', 'van',
   'drive', 'drives', 'driver', 'drivers', 'driving', 'guide', 'guides',
+  'up', 'down',
   'pax', 'kai', 'prostneset', 'breivika', 'radisson', 'shop',
   'hg', 'hurtigruten', 'havila', 'capella', 'castor', 'polaris', 'pollux',
   'finnmarken', 'midnatsol', 'trollfjord', 'kong', 'harald', 'nordkapp', 'nordlys', 'nordnorge',
@@ -1322,6 +1323,22 @@ const LOWERCASE_ONLY_STOPWORDS = new Set([
   'am', 'pm', 'so', 'do', 'go', 'up', 'my', 'we', 'me', 'be', 'if',
   'of', 'it', 'us', 'ok', 'and', 'for', 'the', 'from', 'with', 'not',
   'but', 'per', 'via', 'hr', 'h',
+]);
+
+// Lowercase words that commonly appear right before "up" / "down" or "drives"
+// in non-driver notes (deliberately excludes real 2-letter guide initials like "to" and "he").
+const DIRECTION_NON_DRIVER_WORDS = new Set([
+  'go', 'be', 'is', 'in', 'on', 'or', 'by', 'of', 'it', 'us', 'we', 'my', 'me',
+  'so', 'do', 'if', 'ok', 'no', 'at', 'as', 'an', 'am',
+  'set', 'get', 'put', 'run', 'cut', 'let', 'pay', 'buy', 'see', 'sit', 'lie',
+  'lay', 'top', 'way', 'far', 'all', 'not', 'and', 'for', 'the', 'but', 'now',
+  'out', 'off', 'too', 'any', 'big', 'end', 'add', 'eat', 'use', 'mix', 'fix',
+  'own', 'act', 'dry', 'tie', 'low', 'mid', 'sub',
+  'pick', 'drop', 'meet', 'walk', 'head', 'come', 'take', 'wait', 'stay',
+  'turn', 'move', 'step', 'look', 'slow', 'cool', 'warm', 'shut', 'hold',
+  'pull', 'push', 'fall', 'calm', 'hand', 'send', 'back', 'both', 'half',
+  'full', 'next', 'last', 'just', 'only', 'also', 'then', 'when', 'from',
+  'with', 'our', 'extra', 'private',
 ]);
 
 function extractStaffFirstNamesLower(headerRow: string[]): Set<string> {
@@ -1373,6 +1390,30 @@ function extractAssignedGuidesFromCell(
   return found;
 }
 
+function extractDriverCandidatesFromGroup(
+  groupRaw: string,
+  staffFirstNamesLower: Set<string>
+): string[] {
+  const rawTokens = groupRaw.split(/[^A-Za-zÆØÅæøå]+/).filter((t) => t.length > 0);
+  const found: string[] = [];
+  const seen = new Set<string>();
+
+  for (const token of rawTokens) {
+    const lower = token.toLowerCase();
+    if (NON_GUIDE_TOKENS.has(lower)) continue;
+    if (token === lower && DIRECTION_NON_DRIVER_WORDS.has(lower)) continue;
+
+    const isShortInitials = token.length >= 2 && token.length <= 3;
+    const isStaffName = staffFirstNamesLower.has(lower);
+    if ((isShortInitials || isStaffName) && !seen.has(lower)) {
+      seen.add(lower);
+      found.push(token);
+    }
+  }
+
+  return found;
+}
+
 export interface ParsedTourCellRoles {
   guideText: string;
   driverText: string;
@@ -1382,40 +1423,64 @@ export interface ParsedTourCellRoles {
 }
 
 const DRIVER_CLAUSE_REGEX =
-  /([A-Za-zÆØÅæøå]{2,}(?:\s*(?:\/|\+|&)\s*[A-Za-zÆØÅæøå]{2,})*)\s+\b(?:drives?|driver|driving)\b/gi;
+  /([A-Za-zÆØÅæøå]{2,}(?:\s*(?:\/|\+|&)\s*[A-Za-zÆØÅæøå]{2,})*)\s+(?:\b(?:drives?|driver|driving)\b(?:\s+\b(up|down)\b)?|\b(up|down)\b)(?:\s*(?:&|\/|\+|and)\s*\b(up|down)\b)?/gi;
 
 /**
- * Splits cells like "Le, He drives", "Kt Mh drives", or "Ls He/Mh drive"
- * into separate guide and driver groups while ignoring non-person phrases like "minibus driver".
+ * Splits cells like "Le, He drives", "Kt Mh drives", "Ls He/Mh drive",
+ * "kt To drives up, Mh down", "kt to up, mh down", or "mh up, taxi down"
+ * into separate guide and driver groups while ignoring non-person phrases like "minibus driver" or "taxi down".
  */
 export function parseTourCellRoles(
   cellText: string,
   staffFirstNamesLower: Set<string> = new Set()
 ): ParsedTourCellRoles {
-  const driverChunks: string[] = [];
+  const driverTextChunks: string[] = [];
+  const driverLabelChunks: string[] = [];
   const drivers: string[] = [];
   const seenDrivers = new Set<string>();
 
-  const guideText = cellText.replace(DRIVER_CLAUSE_REGEX, (fullMatch, groupRaw: string) => {
-    const candidateDrivers = extractAssignedGuidesFromCell(groupRaw, staffFirstNamesLower);
-    if (candidateDrivers.length === 0) {
-      // Not a person (e.g. "minibus driver" or "no driver") — keep original text
-      return fullMatch;
-    }
-    driverChunks.push(candidateDrivers.join('/'));
-    for (const d of candidateDrivers) {
-      const lower = d.toLowerCase();
-      if (!seenDrivers.has(lower)) {
-        seenDrivers.add(lower);
-        drivers.push(d);
+  const guideText = cellText.replace(
+    DRIVER_CLAUSE_REGEX,
+    (
+      fullMatch,
+      groupRaw: string,
+      dirAfterVerb?: string,
+      dirStandalone?: string,
+      dirSecond?: string
+    ) => {
+      const candidateDrivers = extractDriverCandidatesFromGroup(
+        groupRaw,
+        staffFirstNamesLower
+      );
+      if (candidateDrivers.length === 0) {
+        // Not a person (e.g. "minibus driver", "taxi down", "pick up") — keep original text
+        return fullMatch;
       }
-    }
-    return ' ';
-  });
 
-  const driverText = driverChunks.join(' ');
+      const joined = candidateDrivers.join('/');
+      const firstDir = (dirAfterVerb || dirStandalone || '').toLowerCase();
+      const secondDir = (dirSecond || '').toLowerCase();
+      const label =
+        firstDir && (!secondDir || secondDir === firstDir)
+          ? `${joined} (${firstDir})`
+          : joined;
+
+      driverTextChunks.push(joined);
+      driverLabelChunks.push(label);
+      for (const d of candidateDrivers) {
+        const lower = d.toLowerCase();
+        if (!seenDrivers.has(lower)) {
+          seenDrivers.add(lower);
+          drivers.push(d);
+        }
+      }
+      return ' ';
+    }
+  );
+
+  const driverText = driverTextChunks.join(' ');
   const guides = extractAssignedGuidesFromCell(guideText, staffFirstNamesLower);
-  const driverLabel = driverChunks.length > 0 ? driverChunks.join(', ') : null;
+  const driverLabel = driverLabelChunks.length > 0 ? driverLabelChunks.join(', ') : null;
 
   return {
     guideText,
