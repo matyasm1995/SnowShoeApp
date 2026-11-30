@@ -1313,16 +1313,16 @@ const NON_GUIDE_TOKENS = new Set([
   'tverrfjellet', 'rundfjellet', 'malangen', 'charlottenlund', 'tove',
   'open', 'closed', 'yes', 'tbd', 'new', 'extra', 'group', 'private', 'vip',
   'one', 'two', 'three', 'four', 'five', 'six',
-  'hrs', 'min',
+  'hrs', 'hr', 'min',
+  'and', 'for', 'the', 'but', 'not', 'per', 'via', 'from', 'with', 'or', 'of',
 ]);
 
 // Common short English/Norwegian words: only ignored when all-lowercase in prose
 // (capitalized tokens like "To", "TO", "He", "HE", "No", "Am" are kept as guide initials!)
 const LOWERCASE_ONLY_STOPWORDS = new Set([
-  'to', 'he', 'in', 'no', 'at', 'on', 'or', 'as', 'is', 'by', 'an',
+  'to', 'he', 'in', 'no', 'at', 'on', 'as', 'is', 'by', 'an',
   'am', 'pm', 'so', 'do', 'go', 'up', 'my', 'we', 'me', 'be', 'if',
-  'of', 'it', 'us', 'ok', 'and', 'for', 'the', 'from', 'with', 'not',
-  'but', 'per', 'via', 'hr', 'h',
+  'it', 'us', 'ok', 'h',
 ]);
 
 // Lowercase words that commonly appear right before "up" / "down" or "drives"
