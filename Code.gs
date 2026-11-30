@@ -2179,6 +2179,19 @@ function normalizeSharedGuestObj(g) {
   var updatedAt = Number(g.updatedAt);
   if (!isFinite(updatedAt) || updatedAt < 0) updatedAt = 0;
 
+  var members = [];
+  if (Array.isArray(g.members)) {
+    for (var mi = 0; mi < g.members.length && mi < partySize; mi++) {
+      var rawM = g.members[mi] || {};
+      members.push({
+        label: String(rawM.label || "").trim(),
+        bootSize: String(rawM.bootSize || "").trim(),
+        height: String(rawM.height || "").trim(),
+        weight: String(rawM.weight || "").trim()
+      });
+    }
+  }
+
   return {
     id: id,
     name: name,
@@ -2186,6 +2199,7 @@ function normalizeSharedGuestObj(g) {
     bootSize: String(g.bootSize || "").trim(),
     height: String(g.height || "").trim(),
     weight: String(g.weight || "").trim(),
+    members: members,
     medicalNotes: String(g.medicalNotes || "").trim(),
     phone: String(g.phone || "").trim(),
     bookingRef: String(g.bookingRef || "").trim(),
@@ -2194,6 +2208,15 @@ function normalizeSharedGuestObj(g) {
     updatedAt: updatedAt,
     deleted: Boolean(g.deleted)
   };
+}
+
+function hasAnySharedMemberData(members) {
+  if (!Array.isArray(members) || members.length === 0) return false;
+  for (var i = 0; i < members.length; i++) {
+    var m = members[i] || {};
+    if (m.label || m.bootSize || m.height || m.weight) return true;
+  }
+  return false;
 }
 
 function compactGuestForStorage(g) {
@@ -2207,6 +2230,16 @@ function compactGuestForStorage(g) {
   if (g.bootSize) out.bootSize = g.bootSize;
   if (g.height) out.height = g.height;
   if (g.weight) out.weight = g.weight;
+  if (hasAnySharedMemberData(g.members)) {
+    out.members = g.members.map(function (m) {
+      var cm = {};
+      if (m.label) cm.label = m.label;
+      if (m.bootSize) cm.bootSize = m.bootSize;
+      if (m.height) cm.height = m.height;
+      if (m.weight) cm.weight = m.weight;
+      return cm;
+    });
+  }
   if (g.medicalNotes) out.medicalNotes = g.medicalNotes;
   if (g.phone) out.phone = g.phone;
   if (g.bookingRef) out.bookingRef = g.bookingRef;
@@ -2229,6 +2262,7 @@ function pickNewerSharedGuest(a, b) {
       bootSize: "",
       height: "",
       weight: "",
+      members: [],
       medicalNotes: "",
       phone: "",
       bookingRef: "",
@@ -2239,6 +2273,10 @@ function pickNewerSharedGuest(a, b) {
     };
   }
 
+  var mergedMembers = hasAnySharedMemberData(winner.members)
+    ? winner.members
+    : (hasAnySharedMemberData(loser.members) ? loser.members : []);
+
   return {
     id: winner.id,
     name: winner.name || loser.name,
@@ -2246,6 +2284,7 @@ function pickNewerSharedGuest(a, b) {
     bootSize: winner.bootSize || loser.bootSize || "",
     height: winner.height || loser.height || "",
     weight: winner.weight || loser.weight || "",
+    members: mergedMembers,
     medicalNotes: winner.medicalNotes || loser.medicalNotes || "",
     phone: winner.phone || loser.phone || "",
     bookingRef: winner.bookingRef || loser.bookingRef || "",

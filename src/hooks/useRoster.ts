@@ -2,7 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { loadJson, saveJson } from '../services/persistence';
 import { syncSharedRosterWithServer } from '../services/sharedRosterService';
-import { mergeSharedGuests, type SyncableGuest } from '../utils/rosterMerge';
+import {
+  mergeSharedGuests,
+  type GuestMember,
+  type SyncableGuest,
+} from '../utils/rosterMerge';
+
+export type { GuestMember };
 
 export interface Guest extends SyncableGuest {
   id: string;
@@ -11,6 +17,7 @@ export interface Guest extends SyncableGuest {
   bootSize: string;
   height: string;
   weight: string;
+  members?: GuestMember[];
   medicalNotes: string;
   phone: string;
   bookingRef: string;
@@ -22,13 +29,22 @@ export interface Guest extends SyncableGuest {
 
 export type NewGuestInput = Omit<
   Guest,
-  'id' | 'partySize' | 'phone' | 'bookingRef' | 'checkedIn' | 'assignedGuide' | 'updatedAt' | 'deleted'
+  | 'id'
+  | 'partySize'
+  | 'phone'
+  | 'bookingRef'
+  | 'checkedIn'
+  | 'assignedGuide'
+  | 'updatedAt'
+  | 'deleted'
+  | 'members'
 > & {
   partySize?: number;
   phone?: string;
   bookingRef?: string;
   checkedIn?: boolean;
   assignedGuide?: string;
+  members?: GuestMember[];
 };
 
 export interface SharedRosterOptions {
@@ -54,14 +70,56 @@ function normalizePartySize(size: number | undefined): number {
   return Math.max(1, Math.round(size));
 }
 
+function normalizeMember(raw: unknown): GuestMember {
+  const m = raw && typeof raw === 'object' ? (raw as Partial<GuestMember>) : {};
+  return {
+    ...(typeof m.label === 'string' && m.label ? { label: m.label } : {}),
+    bootSize: typeof m.bootSize === 'string' ? m.bootSize : '',
+    height: typeof m.height === 'string' ? m.height : '',
+    weight: typeof m.weight === 'string' ? m.weight : '',
+  };
+}
+
+/**
+ * Returns an array of length `partySize` representing each person's size slot
+ * inside a booking, seeding Person 1 from top-level bootSize/height/weight
+ * when older bookings don't yet have a `members` array.
+ */
+export function getGuestMembers(guest: Pick<Guest, 'partySize' | 'bootSize' | 'height' | 'weight' | 'members'>): GuestMember[] {
+  const count = normalizePartySize(guest.partySize);
+  const existing = Array.isArray(guest.members) ? guest.members : [];
+  const out: GuestMember[] = [];
+  for (let i = 0; i < count; i++) {
+    const raw = existing[i];
+    if (raw) {
+      out.push(normalizeMember(raw));
+    } else if (i === 0) {
+      out.push({
+        bootSize: guest.bootSize || '',
+        height: guest.height || '',
+        weight: guest.weight || '',
+      });
+    } else {
+      out.push({ bootSize: '', height: '', weight: '' });
+    }
+  }
+  return out;
+}
+
 function normalizeStoredGuest(g: Partial<Guest> & { id: string; name: string }): Guest {
+  const partySize = normalizePartySize(g.partySize);
+  const members =
+    Array.isArray(g.members) && g.members.length > 0
+      ? g.members.slice(0, partySize).map(normalizeMember)
+      : undefined;
   return {
     id: g.id,
     name: g.name,
-    partySize: normalizePartySize(g.partySize),
+    partySize,
     bootSize: g.bootSize || '',
     height: g.height || '',
     weight: g.weight || '',
+    ...(members ? { members } : {}),
     medicalNotes: g.medicalNotes || '',
     phone: g.phone || '',
     bookingRef: g.bookingRef || '',
@@ -87,6 +145,7 @@ export function useRoster(
   addGuest: (guest: NewGuestInput) => void;
   importGuests: (newGuests: NewGuestInput[]) => number;
   updateGuest: (id: string, patch: Partial<Omit<Guest, 'id'>>) => void;
+  updateGuestMember: (id: string, memberIdx: number, patch: Partial<GuestMember>) => void;
   toggleCheckedIn: (id: string) => void;
   removeGuest: (id: string) => void;
   clearRoster: () => void;
@@ -312,13 +371,83 @@ export function useRoster(
       setRawGuests((current) =>
         current.map((guest) => {
           if (guest.id !== id) return guest;
+          const nextPartySize =
+            patch.partySize !== undefined
+              ? normalizePartySize(patch.partySize)
+              : guest.partySize;
+
+          let nextMembers = patch.members !== undefined ? patch.members : guest.members;
+          if (Array.isArray(nextMembers)) {
+            nextMembers = nextMembers.slice(0, nextPartySize);
+          }
+
+          const nextBoot = patch.bootSize !== undefined ? patch.bootSize : guest.bootSize;
+          const nextHeight = patch.height !== undefined ? patch.height : guest.height;
+          const nextWeight = patch.weight !== undefined ? patch.weight : guest.weight;
+
+          if (
+            Array.isArray(nextMembers) &&
+            nextMembers.length > 0 &&
+            (patch.bootSize !== undefined ||
+              patch.height !== undefined ||
+              patch.weight !== undefined)
+          ) {
+            nextMembers = nextMembers.map((m, idx) =>
+              idx === 0
+                ? {
+                    ...m,
+                    bootSize: nextBoot,
+                    height: nextHeight,
+                    weight: nextWeight,
+                  }
+                : m
+            );
+          }
+
           return {
             ...guest,
             ...patch,
-            partySize:
-              patch.partySize !== undefined
-                ? normalizePartySize(patch.partySize)
-                : guest.partySize,
+            partySize: nextPartySize,
+            bootSize: nextBoot,
+            height: nextHeight,
+            weight: nextWeight,
+            ...(nextMembers && nextMembers.length > 0 ? { members: nextMembers } : {}),
+            updatedAt: now,
+          };
+        })
+      );
+      schedulePush();
+    },
+    [schedulePush]
+  );
+
+  const updateGuestMember = useCallback(
+    (id: string, memberIdx: number, patch: Partial<GuestMember>) => {
+      const now = Date.now();
+      setRawGuests((current) =>
+        current.map((guest) => {
+          if (guest.id !== id) return guest;
+          const members = getGuestMembers(guest);
+          if (memberIdx < 0 || memberIdx >= members.length) return guest;
+
+          const updatedMember: GuestMember = {
+            ...members[memberIdx]!,
+            ...patch,
+          };
+          const nextMembers = members.map((m, idx) =>
+            idx === memberIdx ? updatedMember : m
+          );
+
+          return {
+            ...guest,
+            members: nextMembers,
+            ...(memberIdx === 0
+              ? {
+                  bootSize: updatedMember.bootSize,
+                  height: updatedMember.height,
+                  weight: updatedMember.weight,
+                }
+              : {}),
             updatedAt: now,
           };
         })
@@ -380,6 +509,7 @@ export function useRoster(
     addGuest,
     importGuests,
     updateGuest,
+    updateGuestMember,
     toggleCheckedIn,
     removeGuest,
     clearRoster,

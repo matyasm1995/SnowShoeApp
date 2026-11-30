@@ -37,7 +37,7 @@ import {
 
 import { CONFIG } from '../config';
 import { useActiveTour } from '../context/ActiveTourContext';
-import { useRoster } from '../hooks/useRoster';
+import { getGuestMembers, useRoster } from '../hooks/useRoster';
 import { colors, sharedStyles, touchTarget } from '../theme';
 import { parseGuestsFromCommentBlocks } from '../utils/commentParser';
 import { formatClock, osloDateKey } from '../utils/format';
@@ -665,18 +665,52 @@ export function RosterScreen() {
               })
               .map((guest, index) => {
               const isExpanded = expandedGuestId === guest.id;
-              const specs = [
-                guest.bookingRef,
-                guest.bootSize && `EU${guest.bootSize}`,
-                guest.height,
-                guest.weight,
-              ]
-                .filter(Boolean)
-                .join(' · ');
               const pax = guest.partySize || 1;
-              const skiSizing = isSkiTour
-                ? calculateClassicSkiSizing(guest.height, guest.weight)
-                : null;
+              const members = getGuestMembers(guest);
+              const filledMemberCount = members.filter((m) =>
+                Boolean(m.bootSize.trim() || m.height.trim() || m.weight.trim())
+              ).length;
+
+              const memberBootSizes = members
+                .map((m) => m.bootSize.trim())
+                .filter(Boolean);
+
+              const specs =
+                pax === 1
+                  ? [
+                      guest.bookingRef,
+                      guest.bootSize && `EU${guest.bootSize}`,
+                      guest.height,
+                      guest.weight,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : [
+                      guest.bookingRef,
+                      memberBootSizes.length > 0 && `EU ${memberBootSizes.join(', ')}`,
+                      filledMemberCount > 0
+                        ? `${filledMemberCount}/${pax} sized`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
+
+              const skiSizing =
+                isSkiTour && pax === 1
+                  ? calculateClassicSkiSizing(guest.height, guest.weight)
+                  : null;
+
+              const memberSkiSummaries =
+                isSkiTour && pax > 1
+                  ? members
+                      .map((m, mIdx) => {
+                        const calc = calculateClassicSkiSizing(m.height, m.weight);
+                        if (!calc) return null;
+                        const tag = (m.label || '').trim() || `#${mIdx + 1}`;
+                        return `${tag} ${calc.skiCm}/${calc.poleCm}`;
+                      })
+                      .filter((s): s is string => Boolean(s))
+                  : [];
 
               return (
                 <View
@@ -728,11 +762,18 @@ export function RosterScreen() {
                           ) : null}
                         </View>
                         <Text style={styles.guestSpecs} numberOfLines={1}>
-                          {specs || 'Tap to add sizes or notes'}
+                          {specs ||
+                            (pax > 1
+                              ? `Tap to add sizes for ${pax} people`
+                              : 'Tap to add sizes or notes')}
                         </Text>
                         {skiSizing ? (
                           <Text style={styles.skiSizingText} numberOfLines={1}>
                             Skis ~{skiSizing.skiCm} cm · Poles ~{skiSizing.poleCm} cm
+                          </Text>
+                        ) : memberSkiSummaries.length > 0 ? (
+                          <Text style={styles.skiSizingText} numberOfLines={1}>
+                            Skis/Poles: {memberSkiSummaries.join(' · ')}
                           </Text>
                         ) : null}
                       </View>
@@ -873,40 +914,135 @@ export function RosterScreen() {
                         </View>
                       </View>
 
-                      <View style={styles.specRow}>
-                        <View style={styles.specCol}>
-                          <Field
-                            label="Shoe"
-                            value={guest.bootSize}
-                            onChangeText={(boot) => roster.updateGuest(guest.id, { bootSize: boot })}
-                            placeholder="Size"
-                          />
+                      {pax === 1 ? (
+                        <>
+                          <View style={styles.specRow}>
+                            <View style={styles.specCol}>
+                              <Field
+                                label="Shoe"
+                                value={guest.bootSize}
+                                onChangeText={(boot) =>
+                                  roster.updateGuest(guest.id, { bootSize: boot })
+                                }
+                                placeholder="EU"
+                              />
+                            </View>
+                            <View style={styles.specCol}>
+                              <Field
+                                label="Height"
+                                value={guest.height}
+                                onChangeText={(h) =>
+                                  roster.updateGuest(guest.id, { height: h })
+                                }
+                                placeholder="cm"
+                              />
+                            </View>
+                            <View style={styles.specCol}>
+                              <Field
+                                label="Weight"
+                                value={guest.weight}
+                                onChangeText={(w) =>
+                                  roster.updateGuest(guest.id, { weight: w })
+                                }
+                                placeholder="kg"
+                              />
+                            </View>
+                          </View>
+                          {skiSizing ? (
+                            <View style={styles.skiSizingBanner}>
+                              <Text style={styles.skiSizingBannerText}>
+                                Beginner Classic (Madshus Voss): Skis ~{skiSizing.skiCm} cm · Poles ~
+                                {skiSizing.poleCm} cm
+                              </Text>
+                            </View>
+                          ) : null}
+                        </>
+                      ) : (
+                        <View style={styles.membersSection}>
+                          <View style={styles.membersHeaderRow}>
+                            <Text style={styles.membersHeaderTitle}>SIZES PER PERSON</Text>
+                            <View
+                              style={[
+                                styles.membersProgressPill,
+                                filledMemberCount === pax && styles.membersProgressPillDone,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.membersProgressText,
+                                  filledMemberCount === pax && styles.membersProgressTextDone,
+                                ]}
+                              >
+                                {filledMemberCount}/{pax} filled
+                              </Text>
+                            </View>
+                          </View>
+
+                          {members.map((member, mIdx) => {
+                            const memberSki = isSkiTour
+                              ? calculateClassicSkiSizing(member.height, member.weight)
+                              : null;
+                            return (
+                              <View key={`${guest.id}-m-${mIdx}`} style={styles.memberCard}>
+                                <View style={styles.memberTopRow}>
+                                  <TextInput
+                                    value={member.label || ''}
+                                    onChangeText={(lbl) =>
+                                      roster.updateGuestMember(guest.id, mIdx, { label: lbl })
+                                    }
+                                    placeholder={
+                                      mIdx === 0 ? 'Person 1 (Lead)' : `Person ${mIdx + 1}`
+                                    }
+                                    placeholderTextColor={colors.textSecondary}
+                                    style={styles.memberLabelInput}
+                                    autoCorrect={false}
+                                  />
+                                  {memberSki ? (
+                                    <Text style={styles.memberSkiPill}>
+                                      Skis {memberSki.skiCm} · Poles {memberSki.poleCm}
+                                    </Text>
+                                  ) : null}
+                                </View>
+
+                                <View style={styles.specRow}>
+                                  <View style={styles.specCol}>
+                                    <CompactField
+                                      label="Shoe"
+                                      value={member.bootSize}
+                                      onChangeText={(boot) =>
+                                        roster.updateGuestMember(guest.id, mIdx, {
+                                          bootSize: boot,
+                                        })
+                                      }
+                                      placeholder="EU"
+                                    />
+                                  </View>
+                                  <View style={styles.specCol}>
+                                    <CompactField
+                                      label="Height"
+                                      value={member.height}
+                                      onChangeText={(h) =>
+                                        roster.updateGuestMember(guest.id, mIdx, { height: h })
+                                      }
+                                      placeholder="cm"
+                                    />
+                                  </View>
+                                  <View style={styles.specCol}>
+                                    <CompactField
+                                      label="Weight"
+                                      value={member.weight}
+                                      onChangeText={(w) =>
+                                        roster.updateGuestMember(guest.id, mIdx, { weight: w })
+                                      }
+                                      placeholder="kg"
+                                    />
+                                  </View>
+                                </View>
+                              </View>
+                            );
+                          })}
                         </View>
-                        <View style={styles.specCol}>
-                          <Field
-                            label="Height"
-                            value={guest.height}
-                            onChangeText={(h) => roster.updateGuest(guest.id, { height: h })}
-                            placeholder="Height"
-                          />
-                        </View>
-                        <View style={styles.specCol}>
-                          <Field
-                            label="Weight"
-                            value={guest.weight}
-                            onChangeText={(w) => roster.updateGuest(guest.id, { weight: w })}
-                            placeholder="Weight"
-                          />
-                        </View>
-                      </View>
-                      {skiSizing ? (
-                        <View style={styles.skiSizingBanner}>
-                          <Text style={styles.skiSizingBannerText}>
-                            Beginner Classic (Madshus Voss): Skis ~{skiSizing.skiCm} cm · Poles ~
-                            {skiSizing.poleCm} cm
-                          </Text>
-                        </View>
-                      ) : null}
+                      )}
                       <View style={styles.expandedBottomRow}>
                         <View style={styles.medInputWrap}>
                           <Field
@@ -1072,6 +1208,32 @@ function Field({
         placeholder={placeholder}
         placeholderTextColor={colors.textSecondary}
         style={styles.input}
+        autoCorrect={false}
+      />
+    </View>
+  );
+}
+
+function CompactField({
+  label,
+  value,
+  onChangeText,
+  placeholder,
+}: {
+  label: string;
+  value: string;
+  onChangeText: (value: string) => void;
+  placeholder: string;
+}) {
+  return (
+    <View style={styles.field}>
+      <Text style={styles.compactFieldLabel}>{label}</Text>
+      <TextInput
+        value={value}
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        placeholderTextColor={colors.textSecondary}
+        style={styles.compactInput}
         autoCorrect={false}
       />
     </View>
@@ -1521,5 +1683,88 @@ const styles = StyleSheet.create({
   },
   assignGuidePillText: { color: colors.text, fontSize: 12, fontWeight: '800' },
   assignGuidePillTextActive: { color: colors.background },
+  membersSection: { gap: 6, marginTop: 2 },
+  membersHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  membersHeaderTitle: {
+    color: colors.textSecondary,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  membersProgressPill: {
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  membersProgressPillDone: {
+    backgroundColor: colors.successDarkBg,
+    borderColor: colors.success,
+  },
+  membersProgressText: {
+    color: colors.textSecondary,
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  membersProgressTextDone: {
+    color: colors.success,
+  },
+  memberCard: {
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 8,
+    gap: 6,
+  },
+  memberTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  memberLabelInput: {
+    flex: 1,
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '800',
+    paddingVertical: 0,
+    paddingHorizontal: 0,
+  },
+  memberSkiPill: {
+    color: colors.ice,
+    fontSize: 11,
+    fontWeight: '800',
+    backgroundColor: colors.iceDarkBg,
+    borderColor: colors.ice,
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    overflow: 'hidden',
+  },
+  compactFieldLabel: {
+    color: colors.textSecondary,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  compactInput: {
+    minHeight: 36,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: '#09090B',
+    color: colors.text,
+    fontSize: 14,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
   pressed: { opacity: 0.75 },
 });

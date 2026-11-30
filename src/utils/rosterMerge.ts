@@ -1,3 +1,10 @@
+export interface GuestMember {
+  label?: string;
+  bootSize: string;
+  height: string;
+  weight: string;
+}
+
 export interface SyncableGuest {
   id: string;
   name: string;
@@ -5,6 +12,7 @@ export interface SyncableGuest {
   bootSize: string;
   height: string;
   weight: string;
+  members?: GuestMember[];
   medicalNotes: string;
   phone: string;
   bookingRef: string;
@@ -48,6 +56,18 @@ function normalizeGuestNameKey(name: string): string {
   return name.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+function hasAnyMemberData(members?: GuestMember[]): boolean {
+  if (!Array.isArray(members) || members.length === 0) return false;
+  return members.some((m) =>
+    Boolean(
+      (m.label || '').trim() ||
+        (m.bootSize || '').trim() ||
+        (m.height || '').trim() ||
+        (m.weight || '').trim()
+    )
+  );
+}
+
 function pickNewerGuest(a: SyncableGuest, b: SyncableGuest): SyncableGuest {
   const aTs = typeof a.updatedAt === 'number' && Number.isFinite(a.updatedAt) ? a.updatedAt : 0;
   const bTs = typeof b.updatedAt === 'number' && Number.isFinite(b.updatedAt) ? b.updatedAt : 0;
@@ -60,6 +80,12 @@ function pickNewerGuest(a: SyncableGuest, b: SyncableGuest): SyncableGuest {
     return { ...winner, updatedAt: Math.max(aTs, bTs) };
   }
 
+  const mergedMembers = hasAnyMemberData(winner.members)
+    ? winner.members
+    : hasAnyMemberData(loser.members)
+      ? loser.members
+      : undefined;
+
   return {
     id: winner.id,
     name: winner.name || loser.name,
@@ -67,6 +93,7 @@ function pickNewerGuest(a: SyncableGuest, b: SyncableGuest): SyncableGuest {
     bootSize: winner.bootSize || loser.bootSize || '',
     height: winner.height || loser.height || '',
     weight: winner.weight || loser.weight || '',
+    ...(mergedMembers ? { members: mergedMembers } : {}),
     medicalNotes: winner.medicalNotes || loser.medicalNotes || '',
     phone: winner.phone || loser.phone || '',
     bookingRef: winner.bookingRef || loser.bookingRef || '',
