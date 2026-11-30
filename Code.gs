@@ -2967,15 +2967,13 @@ function v2ComposeSmartRulesMorningBriefing(guideState, env, dateIso, subscriber
           ? "windy (" + Math.round(wx.maxWindMs) + " m/s)"
           : "light wind";
     var prep = [];
-    if (wx.minTempC <= -8 || (wx.minTempC <= -3 && effWind >= 8)) {
-      prep.push("goggles and extra gloves");
-    } else if (wx.minTempC <= -2 && effWind >= 6) {
-      prep.push("windproof layer and spare gloves");
+    if (wx.minTempC <= -10 || (wx.minTempC <= -6 && effWind >= 8)) {
+      prep.push("goggles and extra warm layers");
     }
     if (wx.totalPrecipMm >= 1.5 && wx.maxTempC >= 0) {
       prep.push("waterproof shell");
     }
-    var prepStr = prep.length > 0 ? " — prepare " + prep.join(" and ") : "";
+    var prepStr = prep.length > 0 ? " — pack " + prep.join(" and ") : "";
     sentences.push("Expect " + tempPart + " and " + windPart + prepStr + ".");
   }
 
@@ -3063,12 +3061,12 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
     "- Sound human and practical — NEVER mention the date string, NEVER say 'on tour duty', NEVER read raw labels like 'min temp', 'max wind', or '0 mm precipitation'.\n" +
     "- Round temperatures to whole °C (e.g. 'around 0°C', '-9°C', '-4° to -1°C'). Say 'calm and dry' or 'dry' when precipitation is 0 and wind < 4 m/s.\n" +
     "- Keep start time, guest count, and vehicle exact. Skip vehicle if 'unspecified' and skip guest count if 0.\n" +
-    "- ALWAYS give 1 practical gear or trail tip matching the weather & tour type (e.g. cold/windy -> goggles & extra gloves; mild ~0°C -> lighter breathable layers & watch for icy/sticky snow; wet above 0°C -> waterproof shell; calm & cold -> warm midlayer & spare gloves).\n" +
+    "- Do NOT give clothing or layering advice in normal winter weather. ONLY mention clothing/gear if there is rain/wet weather (precip > 0.5 mm above 0°C -> waterproof shell) or extra cold (<= -10°C or harsh wind chill -> goggles & extra warm gloves/layers). Otherwise focus on snow/trail conditions, trip notes, or a friendly wish for a great tour.\n" +
     "- Mention Kvaløya bridge gusts ONLY if >= 18 m/s on a mountain trip, and avalanche danger ONLY if >= 3.\n" +
     "- If cellComments, cellNote, or guideNotesColumnL has useful info (sizes, dietary, pickup, extra gear), include it naturally.\n\n" +
     "Good examples:\n" +
-    "- 'Morning Heli! You have Ski trip morning at 09:00 with 8 guests. Around 0°C, calm and dry on Tromsøya — dress in lighter breathable layers and watch for icy spots on the tracks.'\n" +
-    "- 'Morning Michal! Hill Hike at 09:30 with 6 guests (Car 3). Around -9°C and windy on Kvaløya — pack goggles and extra gloves. Note on cell: 2 vegetarian guests.'";
+    "- 'Morning Heli! You have Ski trip morning at 09:00 with 8 guests. Around 0°C, calm and dry on Tromsøya — watch for slightly icy or sticky snow on the tracks. Have a great tour!'\n" +
+    "- 'Morning Michal! Hill Hike at 09:30 with 6 guests (Car 3). Around -12°C and windy on Kvaløya — bring goggles and extra warm gloves. Note on cell: 2 vegetarian guests.'";
 
   var modelsToTry = GEMINI_MODELS.slice();
   var triedAutoDiscover = false;

@@ -16,9 +16,7 @@ module.exports = {
     updates: {
       url: "https://u.expo.dev/32601f54-1560-4dec-b95d-5b658b010900"
     },
-    runtimeVersion: {
-      policy: "appVersion"
-    },
+    runtimeVersion: "1.8.0",
     android: {
       package: "com.toguides.app",
       versionCode: 14,
