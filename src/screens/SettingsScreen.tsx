@@ -1,4 +1,3 @@
-import { useNavigation } from '@react-navigation/native';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -24,6 +23,7 @@ import {
 } from 'lucide-react-native';
 
 import { BugReportModal } from '../components/BugReportModal';
+import { CompanyManualModal } from '../components/CompanyManualModal';
 import { GuideManualModal } from '../components/GuideManualModal';
 import { CONFIG } from '../config';
 import { useActiveTour } from '../context/ActiveTourContext';
@@ -54,9 +54,6 @@ import { colors, sharedStyles, touchTarget } from '../theme';
 import { osloDateKey } from '../utils/format';
 
 export function SettingsScreen() {
-  const navigation = useNavigation<{
-    navigate: (screen: 'FieldGuide', params?: { initialTab?: 'field' | 'manual' }) => void;
-  }>();
   const { reloadProfileAndCache, activeAssignment, selectedDate } = useActiveTour();
   const { trackingActive } = useTracking();
   const [initials, setInitials] = useState<string>(CONFIG.defaults.guideInitials);
@@ -64,6 +61,7 @@ export function SettingsScreen() {
   const [contractType, setContractType] = useState<ContractType>(CONFIG.defaults.contractType);
   const [defaultMountain, setDefaultMountain] = useState<string>(CONFIG.defaults.defaultMountain);
   const [saved, setSaved] = useState(false);
+  const [showCompanyManual, setShowCompanyManual] = useState(false);
   const [showManual, setShowManual] = useState(false);
   const [showBugReport, setShowBugReport] = useState(false);
   const [updateReady, setUpdateReady] = useState(false);
@@ -423,7 +421,7 @@ export function SettingsScreen() {
 
       {/* 5. Tromsø Outdoor Company Guide Manual */}
       <Pressable
-        onPress={() => navigation.navigate('FieldGuide', { initialTab: 'manual' })}
+        onPress={() => setShowCompanyManual(true)}
         style={({ pressed }) => [
           sharedStyles.card,
           styles.manualBtn,
@@ -562,6 +560,10 @@ export function SettingsScreen() {
         ) : null}
       </View>
 
+      <CompanyManualModal
+        visible={showCompanyManual}
+        onClose={() => setShowCompanyManual(false)}
+      />
       <GuideManualModal visible={showManual} onClose={() => setShowManual(false)} />
       <BugReportModal
         visible={showBugReport}

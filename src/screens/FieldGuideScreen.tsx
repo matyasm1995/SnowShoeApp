@@ -1,4 +1,3 @@
-import { useRoute, type RouteProp } from '@react-navigation/native';
 import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useState } from 'react';
 import {
@@ -27,20 +26,16 @@ import {
   X,
 } from 'lucide-react-native';
 
-import { CompanyManualView } from '../components/CompanyManualView';
 import { FIELD_GUIDE } from '../data/fieldGuide';
 import { loadJson, saveJson } from '../services/persistence';
 import { colors, sharedStyles, touchTarget } from '../theme';
 
-const STORAGE_KEY_GUIDE = 'guide:cards_v2';
-
-type FieldGuideRouteParams = {
-  FieldGuide: { initialTab?: 'field' | 'manual' } | undefined;
-};
+const STORAGE_KEY_GUIDE_V2 = 'guide:cards_v2';
+const STORAGE_KEY_GUIDE = 'guide:cards_v3';
 
 type PhotoEntry =
-  | { kind: 'builtin'; builtinId: string }
-  | { kind: 'uri'; uri: string };
+  | { kind: 'builtin'; builtinId: string; photoId?: string; caption?: string }
+  | { kind: 'uri'; uri: string; caption?: string };
 
 interface StoredGuideCard {
   id: string;
@@ -56,30 +51,47 @@ function buildDefaultCards(): StoredGuideCard[] {
     id: c.id,
     title: c.title,
     norwegianName: c.norwegianName,
-    photos: [{ kind: 'builtin', builtinId: c.id }],
+    photos: c.photos.map((p) => ({
+      kind: 'builtin' as const,
+      builtinId: c.id,
+      photoId: p.id,
+      caption: p.caption,
+    })),
     points: [...c.points],
   }));
+}
+
+function migrateFromV2(v2Cards: StoredGuideCard[]): StoredGuideCard[] {
+  const defaults = buildDefaultCards();
+  const byId = new Map(v2Cards.map((c) => [c.id, c]));
+
+  const upgraded = defaults.map((def) => {
+    const prev = byId.get(def.id);
+    if (!prev) return def;
+    const customPhotos = prev.photos.filter((p) => p.kind === 'uri');
+    return customPhotos.length > 0
+      ? { ...def, photos: [...def.photos, ...customPhotos] }
+      : def;
+  });
+
+  const customTopics = v2Cards.filter((c) => c.isCustom);
+  return [...upgraded, ...customTopics];
 }
 
 function resolvePhotoSource(photo: PhotoEntry): ImageSourcePropType | null {
   if (photo.kind === 'uri') {
     return { uri: photo.uri };
   }
-  const found = FIELD_GUIDE.find((c) => c.id === photo.builtinId);
-  return found ? found.image : null;
+  const card = FIELD_GUIDE.find((c) => c.id === photo.builtinId);
+  if (!card || card.photos.length === 0) return null;
+  if (photo.photoId) {
+    const exact = card.photos.find((p) => p.id === photo.photoId);
+    if (exact) return exact.image;
+  }
+  return card.photos[0]?.image ?? null;
 }
 
 export function FieldGuideScreen() {
-  const route = useRoute<RouteProp<FieldGuideRouteParams, 'FieldGuide'>>();
-  const [activeTab, setActiveTab] = useState<'field' | 'manual'>(
-    route.params?.initialTab === 'manual' ? 'manual' : 'field'
-  );
-
-  useEffect(() => {
-    if (route.params?.initialTab === 'manual' || route.params?.initialTab === 'field') {
-      setActiveTab(route.params.initialTab);
-    }
-  }, [route.params?.initialTab]);
   const [cards, setCards] = useState<StoredGuideCard[]>(() => buildDefaultCards());
   const [hydrated, setHydrated] = useState(false);
   const [openId, setOpenId] = useState<string | null>(FIELD_GUIDE[0]?.id ?? null);
@@ -98,13 +110,22 @@ export function FieldGuideScreen() {
 
   useEffect(() => {
     let active = true;
-    void loadJson<StoredGuideCard[]>(STORAGE_KEY_GUIDE).then((stored) => {
+    void (async () => {
+      const storedV3 = await loadJson<StoredGuideCard[]>(STORAGE_KEY_GUIDE);
       if (!active) return;
-      if (Array.isArray(stored) && stored.length > 0) {
-        setCards(stored);
+      if (Array.isArray(storedV3) && storedV3.length > 0) {
+        setCards(storedV3);
+        setHydrated(true);
+        return;
+      }
+
+      const storedV2 = await loadJson<StoredGuideCard[]>(STORAGE_KEY_GUIDE_V2);
+      if (!active) return;
+      if (Array.isArray(storedV2) && storedV2.length > 0) {
+        setCards(migrateFromV2(storedV2));
       }
       setHydrated(true);
-    });
+    })();
     return () => {
       active = false;
     };
@@ -273,76 +294,33 @@ export function FieldGuideScreen() {
       contentContainerStyle={sharedStyles.content}
       keyboardShouldPersistTaps="handled"
     >
-      <View style={styles.modeSwitchRow}>
+      <View style={styles.topRow}>
+        <Text style={[sharedStyles.secondary, { flex: 1, fontSize: 13 }]}>
+          Swipe winter/summer photos · tap any photo for guest full-screen.
+        </Text>
         <Pressable
-          accessibilityRole="button"
-          onPress={() => setActiveTab('field')}
-          style={({ pressed }) => [
-            styles.modeTab,
-            activeTab === 'field' && styles.modeTabActive,
-            pressed && styles.pressed,
-          ]}
+          onPress={() => setShowAddTopic((v) => !v)}
+          style={({ pressed }) => [styles.addTopicBtn, pressed && styles.pressed]}
         >
-          <Text
-            style={[
-              styles.modeTabText,
-              activeTab === 'field' && styles.modeTabTextActive,
-            ]}
-          >
-            Field Guide
-          </Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => setActiveTab('manual')}
-          style={({ pressed }) => [
-            styles.modeTab,
-            activeTab === 'manual' && styles.modeTabActive,
-            pressed && styles.pressed,
-          ]}
-        >
-          <Text
-            style={[
-              styles.modeTabText,
-              activeTab === 'manual' && styles.modeTabTextActive,
-            ]}
-          >
-            Company Manual
-          </Text>
+          <Plus color={colors.background} size={16} />
+          <Text style={styles.addTopicBtnText}>New Topic</Text>
         </Pressable>
       </View>
 
-      {activeTab === 'manual' ? (
-        <CompanyManualView />
-      ) : (
-        <>
-          <View style={styles.topRow}>
-            <Text style={[sharedStyles.secondary, { flex: 1 }]}>
-              Tap a photo to show guests full-screen (hides notes).
-            </Text>
-            <Pressable
-              onPress={() => setShowAddTopic((v) => !v)}
-              style={({ pressed }) => [styles.addTopicBtn, pressed && styles.pressed]}
-            >
-              <Plus color={colors.background} size={16} />
-              <Text style={styles.addTopicBtnText}>New Topic</Text>
-            </Pressable>
-          </View>
-
-          {showAddTopic ? (
-            <View style={[sharedStyles.card, styles.addTopicCard]}>
-              <Text style={styles.formHeader}>ADD ANIMAL / TOPIC</Text>
+      {showAddTopic ? (
+        <View style={[sharedStyles.card, styles.addTopicCard]}>
+          <Text style={styles.formHeader}>ADD ANIMAL / TOPIC</Text>
           <TextInput
             value={newTopicTitle}
             onChangeText={setNewTopicTitle}
-            placeholder="Title (e.g. Moose, Sea Eagle)"
+            placeholder="Title (e.g. White-tailed Eagle, Otter)"
             placeholderTextColor={colors.textSecondary}
             style={styles.input}
           />
           <TextInput
             value={newTopicNo}
             onChangeText={setNewTopicNo}
-            placeholder="Norwegian name (optional, e.g. Elg)"
+            placeholder="Norwegian name (optional, e.g. Havørn)"
             placeholderTextColor={colors.textSecondary}
             style={styles.input}
           />
@@ -389,9 +367,9 @@ export function FieldGuideScreen() {
                   ) : null}
                 </View>
                 {open ? (
-                  <ChevronUp color={colors.accent} size={26} />
+                  <ChevronUp color={colors.accent} size={24} />
                 ) : (
-                  <ChevronDown color={colors.textSecondary} size={26} />
+                  <ChevronDown color={colors.textSecondary} size={24} />
                 )}
               </View>
               {!open && card.points[0] ? (
@@ -422,6 +400,13 @@ export function FieldGuideScreen() {
                             style={({ pressed }) => [pressed && styles.pressed]}
                           >
                             <Image source={src} style={styles.heroImage} resizeMode="cover" />
+                            {photo.caption ? (
+                              <View style={styles.seasonBadge}>
+                                <Text style={styles.seasonBadgeText}>
+                                  {photo.caption.toUpperCase()}
+                                </Text>
+                              </View>
+                            ) : null}
                           </Pressable>
                           {isEditing ? (
                             <Pressable
@@ -443,14 +428,14 @@ export function FieldGuideScreen() {
                     onPress={() => void pickPhoto(card.id, false)}
                     style={({ pressed }) => [styles.smallBtn, pressed && styles.pressed]}
                   >
-                    <ImagePlus color={colors.accent} size={16} />
+                    <ImagePlus color={colors.accent} size={15} />
                     <Text style={styles.smallBtnText}>Gallery</Text>
                   </Pressable>
                   <Pressable
                     onPress={() => void pickPhoto(card.id, true)}
                     style={({ pressed }) => [styles.smallBtn, pressed && styles.pressed]}
                   >
-                    <Camera color={colors.accent} size={16} />
+                    <Camera color={colors.accent} size={15} />
                     <Text style={styles.smallBtnText}>Camera</Text>
                   </Pressable>
                   <Pressable
@@ -463,7 +448,7 @@ export function FieldGuideScreen() {
                   >
                     <Edit3
                       color={isEditing ? colors.background : colors.text}
-                      size={16}
+                      size={15}
                     />
                     <Text
                       style={[
@@ -479,7 +464,7 @@ export function FieldGuideScreen() {
                       onPress={() => deleteCustomCard(card.id)}
                       style={styles.smallDeleteBtn}
                     >
-                      <Trash2 color={colors.danger} size={16} />
+                      <Trash2 color={colors.danger} size={15} />
                     </Pressable>
                   ) : null}
                 </View>
@@ -604,41 +589,11 @@ export function FieldGuideScreen() {
           ) : null}
         </View>
       </Modal>
-        </>
-      )}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  modeSwitchRow: {
-    flexDirection: 'row',
-    backgroundColor: colors.surface,
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: 14,
-    padding: 4,
-    gap: 6,
-  },
-  modeTab: {
-    flex: 1,
-    minHeight: 44,
-    borderRadius: 10,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 10,
-  },
-  modeTabActive: {
-    backgroundColor: colors.accent,
-  },
-  modeTabText: {
-    color: colors.textSecondary,
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  modeTabTextActive: {
-    color: colors.background,
-  },
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -657,7 +612,7 @@ const styles = StyleSheet.create({
   addTopicCard: { gap: 8 },
   formHeader: { color: colors.textSecondary, fontSize: 11, fontWeight: '800' },
   input: {
-    minHeight: 44,
+    minHeight: 42,
     backgroundColor: '#09090B',
     borderColor: colors.border,
     borderWidth: 1,
@@ -665,34 +620,51 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     color: colors.text,
-    fontSize: 15,
+    fontSize: 14,
   },
-  saveBtn: { backgroundColor: colors.accent, borderRadius: 12, minHeight: 48 },
-  saveBtnText: { color: colors.background, fontSize: 16, fontWeight: '800' },
+  saveBtn: { backgroundColor: colors.accent, borderRadius: 12, minHeight: 46 },
+  saveBtnText: { color: colors.background, fontSize: 15, fontWeight: '800' },
   card: {
     backgroundColor: colors.surface,
-    borderRadius: 16,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: colors.border,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingHorizontal: 13,
+    paddingVertical: 9,
   },
   cardOpen: { borderColor: colors.accent },
-  headerPress: { width: '100%', alignItems: 'stretch', gap: 6 },
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  thumb: { width: 52, height: 52, borderRadius: 10, backgroundColor: '#09090B' },
+  headerPress: { width: '100%', alignItems: 'stretch', gap: 5 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  thumb: { width: 48, height: 48, borderRadius: 10, backgroundColor: '#09090B' },
   titles: { flex: 1 },
-  title: { color: colors.text, fontSize: 21, fontWeight: '800' },
-  norwegian: { color: colors.accent, fontSize: 15, fontWeight: '700' },
-  teaser: { color: colors.textSecondary, fontSize: 15, lineHeight: 21 },
-  expandedBody: { gap: 10, marginTop: 8 },
+  title: { color: colors.text, fontSize: 18, fontWeight: '800' },
+  norwegian: { color: colors.accent, fontSize: 13, fontWeight: '700' },
+  teaser: { color: colors.textSecondary, fontSize: 13, lineHeight: 18 },
+  expandedBody: { gap: 7, marginTop: 8 },
   galleryRow: { gap: 10, paddingVertical: 2 },
   photoWrap: { position: 'relative' },
   heroImage: {
-    width: 260,
-    height: 180,
+    width: 224,
+    height: 162,
     borderRadius: 12,
     backgroundColor: '#09090B',
+  },
+  seasonBadge: {
+    position: 'absolute',
+    bottom: 8,
+    left: 8,
+    backgroundColor: 'rgba(0,0,0,0.72)',
+    borderRadius: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.18)',
+  },
+  seasonBadgeText: {
+    color: colors.text,
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.6,
   },
   removePhotoBtn: {
     position: 'absolute',
@@ -705,7 +677,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  cardControlsRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
+  cardControlsRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap', marginBottom: 2 },
   smallBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -715,13 +687,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 10,
     paddingHorizontal: 10,
-    paddingVertical: 7,
+    paddingVertical: 6,
   },
   smallBtnActive: { backgroundColor: colors.accent, borderColor: colors.accent },
   smallBtnText: { color: colors.text, fontSize: 12, fontWeight: '700' },
   smallDeleteBtn: {
-    width: 38,
-    height: 38,
+    width: 36,
+    height: 36,
     borderRadius: 10,
     borderColor: colors.border,
     borderWidth: 1,
@@ -731,14 +703,14 @@ const styles = StyleSheet.create({
   },
   editPointRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   addPointBtn: {
-    width: 44,
-    height: 44,
+    width: 42,
+    height: 42,
     borderRadius: 10,
     backgroundColor: colors.accent,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  point: { color: colors.text, fontSize: 19, lineHeight: 28, fontWeight: '600' },
+  point: { color: colors.text, fontSize: 14, lineHeight: 20, fontWeight: '500' },
   resetRow: {
     flexDirection: 'row',
     alignItems: 'center',

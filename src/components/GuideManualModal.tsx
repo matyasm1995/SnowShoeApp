@@ -32,7 +32,7 @@ export function GuideManualModal({ visible, onClose }: Props) {
           <View style={styles.header}>
             <View style={styles.headerLeft}>
               <BookOpen color={colors.accent} size={20} />
-              <Text style={styles.title}>Guide Manual & Features</Text>
+              <Text style={styles.title}>App Help & Features</Text>
             </View>
             <Pressable onPress={onClose} hitSlop={10} style={styles.closeBtn}>
               <X color={colors.text} size={22} />
