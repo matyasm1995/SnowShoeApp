@@ -1,4 +1,4 @@
-const CACHE_NAME = 'to-guides-shell-v3';
+const CACHE_NAME = 'to-guides-shell-v4';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -6,7 +6,13 @@ self.addEventListener('install', (event) => {
     caches
       .open(CACHE_NAME)
       .then((cache) =>
-        cache.addAll(['/', '/manifest.json', '/icon-512.png', '/apple-touch-icon.png'])
+        cache.addAll([
+          '/',
+          '/manifest.json',
+          '/icon-512.png',
+          '/apple-touch-icon.png',
+          '/notification-badge.png',
+        ])
       )
       .catch(() => {})
   );
@@ -117,7 +123,7 @@ self.addEventListener('push', (event) => {
     self.registration.showNotification(title, {
       body,
       icon: '/icon-512.png',
-      badge: '/icon-512.png',
+      badge: '/notification-badge.png',
       tag,
       renotify: true,
       data: {

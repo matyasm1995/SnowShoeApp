@@ -57,7 +57,13 @@ module.exports = {
           isAndroidForegroundServiceEnabled: true
         }
       ],
-      "expo-notifications"
+      [
+        "expo-notifications",
+        {
+          icon: "./assets/notification-icon.png",
+          color: "#F97316"
+        }
+      ]
     ],
     web: {
       bundler: "metro",
