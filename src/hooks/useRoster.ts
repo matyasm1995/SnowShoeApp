@@ -333,6 +333,7 @@ export function useRoster(
               ...prev,
               phone: prev.phone || (item.phone || '').trim(),
               bookingRef: prev.bookingRef || (item.bookingRef || '').trim(),
+              medicalNotes: prev.medicalNotes || (item.medicalNotes || '').trim(),
               updatedAt: now,
               deleted: false,
             };

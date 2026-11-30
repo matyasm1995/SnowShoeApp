@@ -162,10 +162,35 @@ function detectChannelTag(text: string): string {
   return '';
 }
 
+function isTrivialEmptyNote(text: string): boolean {
+  const norm = text
+    .trim()
+    .toLowerCase()
+    .replace(/[.!?,;:]+$/g, '')
+    .replace(/\s+/g, ' ');
+  if (!norm) return true;
+  if (
+    norm === '-' ||
+    norm === 'none' ||
+    norm === 'n/a' ||
+    norm === 'na' ||
+    norm === 'no' ||
+    norm === 'nil' ||
+    norm === 'nothing'
+  ) {
+    return true;
+  }
+  if (/^no\s+(?:allerg(?:y|ies)|dietary|medical|special|notes?|comments?|requirements?)\b/.test(norm)) {
+    return true;
+  }
+  return false;
+}
+
 function parseCustomerCell(rawCustomer: string): {
   name: string;
   phone: string;
   channel: string;
+  notes: string;
 } {
   const lines = rawCustomer
     .split(/\r?\n/)
@@ -175,6 +200,7 @@ function parseCustomerCell(rawCustomer: string): {
   let name = '';
   let phone = '';
   let channel = '';
+  const noteLines: string[] = [];
 
   for (const line of lines) {
     if (line.includes('@')) {
@@ -188,10 +214,20 @@ function parseCustomerCell(rawCustomer: string): {
     }
     if (!name) {
       name = line.replace(/\s+/g, ' ').trim();
+      continue;
+    }
+    const cleanedNote = line.replace(/\s+/g, ' ').trim();
+    if (!isTrivialEmptyNote(cleanedNote)) {
+      noteLines.push(cleanedNote);
     }
   }
 
-  return { name, phone, channel };
+  return {
+    name,
+    phone,
+    channel,
+    notes: noteLines.join(' · '),
+  };
 }
 
 /**
@@ -230,6 +266,7 @@ export function parseIticketManifestXlsx(bytes: Uint8Array): ManifestTourSheet[]
 
     const guests: ManifestGuest[] = [];
     let headerPassed = false;
+    const extraNoteCols: string[] = [];
 
     for (const rn of sortedRowNums) {
       const r = rows.get(rn);
@@ -247,6 +284,15 @@ export function parseIticketManifestXlsx(bytes: Uint8Array): ManifestTourSheet[]
           break;
         }
         headerPassed = true;
+        extraNoteCols.length = 0;
+        for (const [colKey, headerVal] of r.entries()) {
+          if (colKey === 'A' || colKey === 'B' || colKey === 'C' || colKey === 'D' || colKey === 'E') {
+            continue;
+          }
+          if (/\b(?:note|notes|comment|comments|allerg|diet|medical|info|message|remark|special)\b/i.test(headerVal)) {
+            extraNoteCols.push(colKey);
+          }
+        }
         continue;
       }
 
@@ -264,12 +310,21 @@ export function parseIticketManifestXlsx(bytes: Uint8Array): ManifestTourSheet[]
       const partySize = Number.isFinite(paxNum) && paxNum > 0 ? paxNum : 1;
       const refParts = [colA, parsedCust.channel].filter((p) => p.length > 0);
 
+      const noteParts: string[] = [];
+      if (parsedCust.notes) noteParts.push(parsedCust.notes);
+      for (const ncol of extraNoteCols) {
+        const extraVal = (r.get(ncol) || '').replace(/\s+/g, ' ').trim();
+        if (extraVal && !isTrivialEmptyNote(extraVal) && !noteParts.includes(extraVal)) {
+          noteParts.push(extraVal);
+        }
+      }
+
       guests.push({
         name: parsedCust.name,
         partySize,
         phone: parsedCust.phone,
         bookingRef: refParts.join(' · '),
-        notes: '',
+        notes: noteParts.join(' · '),
       });
     }
 
@@ -298,6 +353,7 @@ export function parseIticketManifestXlsx(bytes: Uint8Array): ManifestTourSheet[]
  *   Phone: +61419908254
  *   Ref: QCQ545LKL
  *   Ext Ref: GYG48YA53VNH
+ *   Note: One lactose intolerant
  */
 export function parseIticketPastedText(rawText: string): ManifestGuest[] {
   const lines = rawText
@@ -310,6 +366,14 @@ export function parseIticketPastedText(rawText: string): ManifestGuest[] {
   const guests: ManifestGuest[] = [];
   let current: ManifestGuest | null = null;
   let pendingPax: number | null = null;
+
+  const appendNote = (rawNote: string) => {
+    if (!current) return;
+    const clean = rawNote.replace(/\s+/g, ' ').trim();
+    if (!clean || isTrivialEmptyNote(clean)) return;
+    if (current.notes.toLowerCase().includes(clean.toLowerCase())) return;
+    current.notes = current.notes ? `${current.notes} · ${clean}` : clean;
+  };
 
   const flush = () => {
     if (current && current.name) {
@@ -374,6 +438,15 @@ export function parseIticketPastedText(rawText: string): ManifestGuest[] {
       continue;
     }
 
+    const labeledNote =
+      /^(?:notes?|comments?|allerg(?:y|ies)|dietary(?:\s+requirements?)?|medical|special(?:\s+requests?|\s+requirements?)?|message|info)\s*:\s*(.+)$/i.exec(
+        line
+      );
+    if (labeledNote && labeledNote[1]) {
+      appendNote(labeledNote[1]);
+      continue;
+    }
+
     // "<N> <Guest Name>" on one line
     const numberedName = /^(\d{1,2})\s+([A-ZÆØÅ][A-Za-zÆØÅæøå'’.-]+(?:\s+[A-Za-zÆØÅæøå'’.-]+)+)$/.exec(
       line
@@ -408,7 +481,10 @@ export function parseIticketPastedText(rawText: string): ManifestGuest[] {
     if (
       !line.includes(':') &&
       !line.includes('@') &&
-      /^[A-ZÆØÅ][A-Za-zÆØÅæøå'’.-]+(?:\s+[A-Za-zÆØÅæøå'’.-]+){1,4}$/.test(line)
+      /^[A-ZÆØÅ][A-Za-zÆØÅæøå'’.-]+(?:\s+[A-Za-zÆØÅæøå'’.-]+){1,4}$/.test(line) &&
+      !/\b(?:lactose|gluten|vegan|vegetarian|allerg|intoleran|celiac|coeliac|dairy|nut|peanut|asthma|diabetic|pregnant|vegetarian|pescatarian|halal|kosher|wheelchair|knee|back|pickup|pick-up|hotel)\b/i.test(
+        line
+      )
     ) {
       flush();
       current = {
@@ -419,6 +495,12 @@ export function parseIticketPastedText(rawText: string): ManifestGuest[] {
         notes: '',
       };
       pendingPax = null;
+      continue;
+    }
+
+    // Unlabeled comment/allergy line inside an open booking card
+    if (current && !line.includes('@') && !/^https?:\/\//i.test(line)) {
+      appendNote(line);
     }
   }
 

@@ -166,13 +166,16 @@ export function RosterScreen() {
       }))
     );
     const totalPax = incoming.reduce((s, g) => s + g.partySize, 0);
+    const notesCount = incoming.filter((g) => Boolean(g.notes.trim())).length;
     setShowImportModal(false);
     setParsedXlsxSheets(null);
     setPastedManifest('');
     setImportNotice(null);
     showFeedback(
       'iTicket Manifest Imported',
-      `Added ${added} booking(s) (${totalPax} pax) from ${sourceLabel}.`
+      `Added ${added} booking(s) (${totalPax} pax) from ${sourceLabel}${
+        notesCount > 0 ? ` · ${notesCount} note/allergy imported.` : '.'
+      }`
     );
   };
 
@@ -776,15 +779,14 @@ export function RosterScreen() {
                             Skis/Poles: {memberSkiSummaries.join(' · ')}
                           </Text>
                         ) : null}
+                        {guest.medicalNotes ? (
+                          <View style={styles.medPill}>
+                            <Text style={styles.medPillText} numberOfLines={2}>
+                              {guest.medicalNotes}
+                            </Text>
+                          </View>
+                        ) : null}
                       </View>
-
-                      {guest.medicalNotes ? (
-                        <View style={styles.medPill}>
-                          <Text style={styles.medPillText} numberOfLines={1}>
-                            {guest.medicalNotes}
-                          </Text>
-                        </View>
-                      ) : null}
                     </Pressable>
 
                     {guest.phone ? (
@@ -1440,13 +1442,14 @@ const styles = StyleSheet.create({
   },
   expandChevron: { padding: 2 },
   medPill: {
-    maxWidth: 95,
+    alignSelf: 'flex-start',
+    marginTop: 4,
     backgroundColor: '#451A03',
     borderColor: colors.warning,
     borderWidth: 1,
     borderRadius: 6,
-    paddingHorizontal: 6,
-    paddingVertical: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
   },
   medPillText: { color: '#FDE68A', fontSize: 11, fontWeight: '800' },
   expandedEdit: {
