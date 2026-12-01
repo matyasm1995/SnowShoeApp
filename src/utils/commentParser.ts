@@ -36,11 +36,17 @@ const NON_GUEST_PATTERNS = [
 
 function extractMedicalNotes(text: string): { notes: string[]; cleanText: string } {
   const flags = [
+    'lactose intolerant',
+    'lactose-free',
+    'lactose free',
+    'dairy-free',
+    'dairy free',
     'vegan',
     'vegetarian',
     'gluten-free',
     'gluten free',
     'celiac',
+    'coeliac',
     'nut allergy',
     'allergy',
     'asthma',
@@ -317,4 +323,55 @@ export function parseGuestsFromCommentBlocks(blocks: string[]): ParsedCandidate[
 
   const chosen = blocksWithDetails.length > 0 ? blocksWithDetails : parsedBlocks;
   return chosen.flat();
+}
+
+const AUTO_FILL_CHATTER_WORDS = new Set([
+  'please', 'check', 'bring', 'extra', 'poles', 'pole', 'skis', 'ski', 'snowshoes', 'snowshoe',
+  'boots', 'boot', 'gear', 'equipment', 'guide', 'guides', 'guiding', 'driver', 'drivers',
+  'drive', 'drives', 'driving', 'office', 'shop', 'boat', 'ship', 'ferry', 'dock', 'pier',
+  'port', 'kai', 'weather', 'snow', 'wind', 'rain', 'cold', 'warm', 'ice', 'icy', 'trail',
+  'track', 'tracks', 'cancel', 'canceled', 'cancelled', 'change', 'changed', 'move', 'moved',
+  'confirm', 'confirmed', 'confirmation', 'waiting', 'pending', 'need', 'needs', 'needed',
+  'want', 'wants', 'paid', 'price', 'invoice', 'booking', 'bookings', 'group', 'groups',
+  'pax', 'guest', 'guests', 'people', 'person', 'persons', 'morning', 'afternoon', 'evening',
+  'today', 'tomorrow', 'start', 'starts', 'finish', 'return', 'back', 'pick', 'pickup',
+  'drop', 'dropoff', 'meet', 'meeting', 'leave', 'leaving', 'up', 'down', 'taxi', 'taxis',
+  'maxitaxi', 'bus', 'van', 'car', 'minibus', 'caravelle', 'thanks', 'thank', 'hello', 'hi',
+  'sorry', 'note', 'notes', 'info', 'update', 'updated', 'ok', 'yes', 'no', 'maybe', 'tbd',
+  'open', 'full', 'max', 'min', 'new', 'old', 'use', 'take', 'get', 'put', 'set', 'send',
+  'sent', 'call', 'called', 'email', 'mail', 'text', 'sms', 'report', 'list', 'sheet',
+  'manifest', 'training', 'from', 'for', 'the', 'this', 'that', 'they', 'them', 'their',
+  'will', 'should', 'would', 'could', 'only', 'just', 'also', 'already', 'still', 'not',
+  'no', 'none', 'all', 'both', 'one', 'two', 'three', 'four', 'five', 'six',
+]);
+
+function isLikelyPlainPersonName(rawName: string): boolean {
+  const clean = rawName.replace(/\s*\(Escort\)$/i, '').trim();
+  if (clean.length < 4 || clean.length > 42) return false;
+  if (/[\d?!@#%^&*=+<>{}[\]]/.test(clean)) return false;
+
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length < 2 || words.length > 4) return false;
+
+  for (const w of words) {
+    if (!/^[A-Za-zÆØÅæøå'’.-]+$/.test(w)) return false;
+    const stripped = w.replace(/[^A-Za-zÆØÅæøå]/g, '').toLowerCase();
+    if (stripped.length < 2) return false;
+    if (AUTO_FILL_CHATTER_WORDS.has(stripped)) return false;
+  }
+  return true;
+}
+
+/**
+ * Filters parsed comment candidates down to those safe to auto-fill into an
+ * empty tour roster without turning operational office comments into fake guests.
+ */
+export function filterAutoFillCandidates(candidates: ParsedCandidate[]): ParsedCandidate[] {
+  if (candidates.length === 0) return [];
+  const withDetails = candidates.filter((c) => hasGuestDetails(c));
+  if (withDetails.length > 0) {
+    return withDetails;
+  }
+  const plainNames = candidates.filter((c) => isLikelyPlainPersonName(c.name));
+  return plainNames;
 }

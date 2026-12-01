@@ -38,8 +38,12 @@ import {
 import { CONFIG } from '../config';
 import { useActiveTour } from '../context/ActiveTourContext';
 import { getGuestMembers, useRoster } from '../hooks/useRoster';
+import { loadJson, saveJson } from '../services/persistence';
 import { colors, sharedStyles, touchTarget } from '../theme';
-import { parseGuestsFromCommentBlocks } from '../utils/commentParser';
+import {
+  filterAutoFillCandidates,
+  parseGuestsFromCommentBlocks,
+} from '../utils/commentParser';
 import { formatClock, osloDateKey } from '../utils/format';
 import {
   parseIticketManifestXlsx,
@@ -93,11 +97,13 @@ export function RosterScreen() {
   const [guideFilter, setGuideFilter] = useState<string>('all');
   const [showAddForm, setShowAddForm] = useState(false);
   const [expandedGuestId, setExpandedGuestId] = useState<string | null>(null);
+  const [autoFillBanner, setAutoFillBanner] = useState<string | null>(null);
 
   useEffect(() => {
     setGuideFilter('all');
     setExpandedGuestId(null);
     setShowAddForm(false);
+    setAutoFillBanner(null);
   }, [tourKey]);
 
   const sharedEnabled = Boolean(
@@ -141,11 +147,72 @@ export function RosterScreen() {
     return parseGuestsFromCommentBlocks(commentBlocks);
   }, [activeAssignment]);
 
-  const handleImportCandidates = () => {
-    if (parsedCandidates.length === 0) return;
-    const added = roster.importGuests(
-      parsedCandidates.map((c) => ({ ...c, partySize: 1 }))
+  const autoFillCandidates = useMemo(
+    () => filterAutoFillCandidates(parsedCandidates),
+    [parsedCandidates]
+  );
+
+  const unimportedCandidates = useMemo(() => {
+    if (parsedCandidates.length === 0) return [];
+    const existingNames = new Set(
+      roster.guests.map((g) => g.name.trim().toLowerCase())
     );
+    return parsedCandidates.filter(
+      (c) => !existingNames.has(c.name.trim().toLowerCase())
+    );
+  }, [parsedCandidates, roster.guests]);
+
+  const sharedSyncSettled =
+    !sharedEnabled ||
+    roster.syncStatus === 'synced' ||
+    roster.syncStatus === 'offline' ||
+    roster.syncStatus === 'unsupported';
+
+  // Auto-fill empty tour roster from Sheet comment guest lists once per tourKey
+  useEffect(() => {
+    if (
+      !activeAssignment ||
+      !roster.ready ||
+      !sharedSyncSettled ||
+      roster.guests.length > 0 ||
+      autoFillCandidates.length === 0
+    ) {
+      return;
+    }
+
+    let active = true;
+    const markerKey = `roster:autofilled:v1:${tourKey}`;
+    void loadJson<boolean>(markerKey).then((alreadyAutoFilled) => {
+      if (!active || alreadyAutoFilled) return;
+      void saveJson(markerKey, true);
+      const added = roster.importGuests(
+        autoFillCandidates.map((c) => ({ ...c, partySize: 1 }))
+      );
+      if (added > 0 && active) {
+        setAutoFillBanner(`Auto-filled ${added} guest(s) from Sheet comments`);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    activeAssignment,
+    tourKey,
+    roster.ready,
+    roster.guests.length,
+    roster.importGuests,
+    sharedSyncSettled,
+    autoFillCandidates,
+  ]);
+
+  const handleImportCandidates = () => {
+    const toImport = unimportedCandidates.length > 0 ? unimportedCandidates : parsedCandidates;
+    if (toImport.length === 0) return;
+    const added = roster.importGuests(
+      toImport.map((c) => ({ ...c, partySize: 1 }))
+    );
+    setAutoFillBanner(null);
     showFeedback('Roster Updated', `Imported ${added} guest(s) from sheet notes.`);
   };
 
@@ -260,6 +327,7 @@ export function RosterScreen() {
   const handleClearAll = () => {
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       if (window.confirm('Clear all guests from this tour roster?')) {
+        setAutoFillBanner(null);
         roster.clearRoster();
       }
       return;
@@ -269,7 +337,14 @@ export function RosterScreen() {
       'Remove all guests from this tour scratchpad?',
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Clear', style: 'destructive', onPress: roster.clearRoster },
+        {
+          text: 'Clear',
+          style: 'destructive',
+          onPress: () => {
+            setAutoFillBanner(null);
+            roster.clearRoster();
+          },
+        },
       ]
     );
   };
@@ -422,14 +497,23 @@ export function RosterScreen() {
           </Pressable>
         </View>
 
-        {parsedCandidates.length > 0 ? (
+        {autoFillBanner ? (
+          <View style={styles.autoFillBanner}>
+            <Text style={styles.autoFillBannerText}>{autoFillBanner}</Text>
+            <Pressable hitSlop={8} onPress={() => setAutoFillBanner(null)}>
+              <X color={colors.success} size={14} />
+            </Pressable>
+          </View>
+        ) : null}
+
+        {unimportedCandidates.length > 0 ? (
           <Pressable
             onPress={handleImportCandidates}
             style={({ pressed }) => [styles.sheetNotesImportBar, pressed && styles.pressed]}
           >
             <Download color={colors.ice} size={15} />
             <Text style={styles.sheetNotesImportText}>
-              Import {parsedCandidates.length} guest(s) from Sheet notes
+              Import {unimportedCandidates.length} guest(s) from Sheet notes
             </Text>
           </Pressable>
         ) : null}
@@ -1319,6 +1403,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   sheetNotesImportText: { color: colors.ice, fontSize: 12, fontWeight: '800' },
+  autoFillBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    backgroundColor: colors.successDarkBg,
+    borderColor: colors.success,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+  },
+  autoFillBannerText: { color: colors.success, fontSize: 12, fontWeight: '800', flex: 1 },
   addFormCard: { padding: 12, gap: 8 },
   nameAndPaxRow: { flexDirection: 'row', gap: 8, alignItems: 'flex-end' },
   nameCol: { flex: 1 },
