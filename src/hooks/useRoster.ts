@@ -55,6 +55,42 @@ export interface SharedRosterOptions {
 
 export type SharedSyncStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'unsupported';
 
+// Shared in-memory cache & pub/sub keyed strictly by storageKey (`roster:v5:${tourKey}`).
+// Ensures multiple mounted screens (e.g. TourOverviewScreen + RosterScreen) stay in sync
+// and prevents stale state from one tourKey ever bleeding into another tourKey.
+const memoryCache = new Map<string, Guest[]>();
+const keySubscribers = new Map<string, Set<(guests: Guest[]) => void>>();
+
+function publishKeyUpdate(storageKey: string, nextGuests: Guest[]): void {
+  memoryCache.set(storageKey, nextGuests);
+  const subs = keySubscribers.get(storageKey);
+  if (subs) {
+    for (const listener of subs) {
+      listener(nextGuests);
+    }
+  }
+}
+
+function subscribeToKey(
+  storageKey: string,
+  listener: (guests: Guest[]) => void
+): () => void {
+  let set = keySubscribers.get(storageKey);
+  if (!set) {
+    set = new Set();
+    keySubscribers.set(storageKey, set);
+  }
+  set.add(listener);
+  return () => {
+    const cur = keySubscribers.get(storageKey);
+    if (!cur) return;
+    cur.delete(listener);
+    if (cur.size === 0) {
+      keySubscribers.delete(storageKey);
+    }
+  };
+}
+
 function createId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -85,7 +121,9 @@ function normalizeMember(raw: unknown): GuestMember {
  * inside a booking, seeding Person 1 from top-level bootSize/height/weight
  * when older bookings don't yet have a `members` array.
  */
-export function getGuestMembers(guest: Pick<Guest, 'partySize' | 'bootSize' | 'height' | 'weight' | 'members'>): GuestMember[] {
+export function getGuestMembers(
+  guest: Pick<Guest, 'partySize' | 'bootSize' | 'height' | 'weight' | 'members'>
+): GuestMember[] {
   const count = normalizePartySize(guest.partySize);
   const existing = Array.isArray(guest.members) ? guest.members : [];
   const out: GuestMember[] = [];
@@ -150,8 +188,12 @@ export function useRoster(
   removeGuest: (id: string) => void;
   clearRoster: () => void;
 } {
-  const [rawGuests, setRawGuests] = useState<Guest[]>([]);
-  const [ready, setReady] = useState(false);
+  const storageKey = `roster:v5:${tourKey}`;
+
+  const [loadedState, setLoadedState] = useState<{ key: string; guests: Guest[] }>(() => {
+    const cached = memoryCache.get(storageKey);
+    return cached ? { key: storageKey, guests: cached } : { key: '', guests: [] };
+  });
   const [syncStatus, setSyncStatus] = useState<SharedSyncStatus>('idle');
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
   const [lastSyncedBy, setLastSyncedBy] = useState<string | null>(null);
@@ -160,106 +202,167 @@ export function useRoster(
   const sharedEnabled = Boolean(sharedOptions?.sharedEnabled && sharedKey);
   const guideInitials = (sharedOptions?.guideInitials || '').trim().toUpperCase();
 
-  const storageKey = `roster:v4:${tourKey}`;
-  const rawGuestsRef = useRef<Guest[]>(rawGuests);
-  rawGuestsRef.current = rawGuests;
+  // Derive readiness and guests synchronously for the CURRENT storageKey so stale
+  // guests from a previous date/tour can NEVER render or save into a new tourKey.
+  const ready = loadedState.key === storageKey;
+  const rawGuests = useMemo(
+    () => (ready ? loadedState.guests : memoryCache.get(storageKey) ?? []),
+    [ready, loadedState.guests, storageKey]
+  );
+
+  const activeStorageKeyRef = useRef<string>(storageKey);
+  activeStorageKeyRef.current = storageKey;
+  const activeSharedKeyRef = useRef<string | null>(sharedKey);
+  activeSharedKeyRef.current = sharedKey;
+
   const localMutationSeqRef = useRef(0);
-  const syncInFlightRef = useRef(false);
-  const pendingResyncRef = useRef(false);
-  const activeKeyRef = useRef<string | null>(sharedKey);
-  activeKeyRef.current = sharedKey;
+  const syncInFlightByKeyRef = useRef<Set<string>>(new Set());
+  const pendingResyncByKeyRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     let active = true;
-    setReady(false);
     setSyncStatus('idle');
     setLastSyncedAt(null);
     setLastSyncedBy(null);
-    void loadJson<unknown>(storageKey).then((stored) => {
-      if (!active) return;
-      if (Array.isArray(stored)) {
-        setRawGuests(stored.filter(isGuest).map(normalizeStoredGuest));
-      } else {
-        setRawGuests([]);
+
+    const unsubscribe = subscribeToKey(storageKey, (nextGuests) => {
+      if (active) {
+        setLoadedState({ key: storageKey, guests: nextGuests });
       }
-      setReady(true);
     });
+
+    const cached = memoryCache.get(storageKey);
+    if (cached !== undefined) {
+      setLoadedState({ key: storageKey, guests: cached });
+    } else {
+      void loadJson<unknown>(storageKey).then((stored) => {
+        // If a local mutation already populated memoryCache while loadJson was in flight, keep it
+        const existingInMem = memoryCache.get(storageKey);
+        const resolved =
+          existingInMem !== undefined
+            ? existingInMem
+            : Array.isArray(stored)
+              ? stored.filter(isGuest).map(normalizeStoredGuest)
+              : [];
+        memoryCache.set(storageKey, resolved);
+        if (active) {
+          setLoadedState({ key: storageKey, guests: resolved });
+        }
+      });
+    }
+
     return () => {
       active = false;
+      unsubscribe();
     };
   }, [storageKey]);
 
-  useEffect(() => {
-    if (!ready) return;
-    void saveJson(storageKey, rawGuests);
-  }, [rawGuests, ready, storageKey]);
-
-  const syncNow = useCallback(async () => {
-    if (!sharedEnabled || !sharedKey || !ready) return;
-    if (syncInFlightRef.current) {
-      pendingResyncRef.current = true;
-      return;
-    }
-
-    syncInFlightRef.current = true;
-    const targetKey = sharedKey;
-    const snapshot = rawGuestsRef.current;
-    setSyncStatus('syncing');
-
-    try {
-      const result = await syncSharedRosterWithServer({
-        sharedKey: targetKey,
-        guests: snapshot,
-        guideInitials,
-      });
-
-      if (activeKeyRef.current !== targetKey) return;
-
-      if (!result.supported) {
-        setSyncStatus('unsupported');
+  const runSharedSync = useCallback(
+    async (targetStorageKey: string, targetSharedKey: string) => {
+      if (!memoryCache.has(targetStorageKey)) return;
+      if (syncInFlightByKeyRef.current.has(targetStorageKey)) {
+        pendingResyncByKeyRef.current.add(targetStorageKey);
         return;
       }
 
-      const normalizedRemote = result.guests.filter(isGuest).map(normalizeStoredGuest);
-      setRawGuests((latestLocal) =>
-        mergeSharedGuests(latestLocal, normalizedRemote).map(normalizeStoredGuest)
-      );
-      setSyncStatus('synced');
-      setLastSyncedAt(result.updatedAt ? new Date(result.updatedAt) : new Date());
-      setLastSyncedBy(result.updatedBy || null);
-    } catch {
-      if (activeKeyRef.current === targetKey) {
-        setSyncStatus('offline');
+      syncInFlightByKeyRef.current.add(targetStorageKey);
+      const snapshot = memoryCache.get(targetStorageKey) ?? [];
+      if (activeStorageKeyRef.current === targetStorageKey) {
+        setSyncStatus('syncing');
       }
-    } finally {
-      syncInFlightRef.current = false;
-      if (pendingResyncRef.current && activeKeyRef.current === targetKey) {
-        pendingResyncRef.current = false;
-        void syncNow();
+
+      try {
+        const result = await syncSharedRosterWithServer({
+          sharedKey: targetSharedKey,
+          guests: snapshot,
+          guideInitials,
+        });
+
+        if (!result.supported) {
+          if (activeStorageKeyRef.current === targetStorageKey) {
+            setSyncStatus('unsupported');
+          }
+          return;
+        }
+
+        const normalizedRemote = result.guests.filter(isGuest).map(normalizeStoredGuest);
+        const latestLocal = memoryCache.get(targetStorageKey) ?? snapshot;
+        const merged = mergeSharedGuests(latestLocal, normalizedRemote).map(normalizeStoredGuest);
+
+        publishKeyUpdate(targetStorageKey, merged);
+        void saveJson(targetStorageKey, merged);
+
+        if (
+          activeStorageKeyRef.current === targetStorageKey &&
+          activeSharedKeyRef.current === targetSharedKey
+        ) {
+          setSyncStatus('synced');
+          setLastSyncedAt(result.updatedAt ? new Date(result.updatedAt) : new Date());
+          setLastSyncedBy(result.updatedBy || null);
+        }
+      } catch {
+        if (activeStorageKeyRef.current === targetStorageKey) {
+          setSyncStatus('offline');
+        }
+      } finally {
+        syncInFlightByKeyRef.current.delete(targetStorageKey);
+        if (pendingResyncByKeyRef.current.has(targetStorageKey)) {
+          pendingResyncByKeyRef.current.delete(targetStorageKey);
+          if (
+            activeStorageKeyRef.current === targetStorageKey &&
+            activeSharedKeyRef.current === targetSharedKey
+          ) {
+            void runSharedSync(targetStorageKey, targetSharedKey);
+          }
+        }
       }
-    }
-  }, [sharedEnabled, sharedKey, ready, guideInitials]);
+    },
+    [guideInitials]
+  );
+
+  const syncNow = useCallback(async () => {
+    if (!sharedEnabled || !sharedKey || !ready) return;
+    await runSharedSync(storageKey, sharedKey);
+  }, [sharedEnabled, sharedKey, ready, storageKey, runSharedSync]);
 
   // Initial sync + 20s background refresh while screen is open and shared mode is active
   useEffect(() => {
     if (!sharedEnabled || !sharedKey || !ready) return;
-    void syncNow();
+    const targetStorageKey = storageKey;
+    const targetSharedKey = sharedKey;
+    void runSharedSync(targetStorageKey, targetSharedKey);
     const timer = setInterval(() => {
-      void syncNow();
+      void runSharedSync(targetStorageKey, targetSharedKey);
     }, 20000);
     return () => clearInterval(timer);
-  }, [sharedEnabled, sharedKey, ready, syncNow]);
+  }, [sharedEnabled, sharedKey, ready, storageKey, runSharedSync]);
 
-  // Debounced sync after local mutations
-  const schedulePush = useCallback(() => {
-    if (!sharedEnabled || !sharedKey) return;
-    const seq = ++localMutationSeqRef.current;
-    setTimeout(() => {
-      if (localMutationSeqRef.current === seq) {
-        void syncNow();
-      }
-    }, 1100);
-  }, [sharedEnabled, sharedKey, syncNow]);
+  // Debounced sync pinned to the exact (storageKey, sharedKey) that was mutated
+  const schedulePushForKey = useCallback(
+    (targetStorageKey: string, targetSharedKey: string | null, isShared: boolean) => {
+      if (!isShared || !targetSharedKey) return;
+      const seq = ++localMutationSeqRef.current;
+      setTimeout(() => {
+        if (localMutationSeqRef.current === seq) {
+          void runSharedSync(targetStorageKey, targetSharedKey);
+        }
+      }, 1100);
+    },
+    [runSharedSync]
+  );
+
+  const commitForCurrentKey = useCallback(
+    (updater: (current: Guest[]) => Guest[]) => {
+      const targetKey = storageKey;
+      const current = memoryCache.get(targetKey) ?? [];
+      const next = updater(current);
+      publishKeyUpdate(targetKey, next);
+      setLoadedState({ key: targetKey, guests: next });
+      void saveJson(targetKey, next);
+      schedulePushForKey(targetKey, sharedKey, sharedEnabled);
+    },
+    [storageKey, sharedKey, sharedEnabled, schedulePushForKey]
+  );
 
   const guests = useMemo(
     () => rawGuests.filter((g) => !g.deleted),
@@ -285,7 +388,7 @@ export function useRoster(
       const name = guest.name.trim();
       if (!name) return;
       const now = Date.now();
-      setRawGuests((current) => [
+      commitForCurrentKey((current) => [
         {
           id: createId(),
           name,
@@ -303,73 +406,77 @@ export function useRoster(
         },
         ...current,
       ]);
-      schedulePush();
     },
-    [schedulePush]
+    [commitForCurrentKey]
   );
 
   const importGuests = useCallback(
     (incoming: NewGuestInput[]): number => {
+      const targetKey = storageKey;
+      const current = memoryCache.get(targetKey) ?? [];
       let addedCount = 0;
       const now = Date.now();
-      setRawGuests((current) => {
-        const existingByName = new Map(
-          current
-            .filter((g) => !g.deleted)
-            .map((g, idx) => [g.name.toLowerCase().trim(), current.indexOf(g)])
-        );
-        const next = [...current];
-        const toAdd: Guest[] = [];
 
-        for (const item of incoming) {
-          const cleanName = item.name.trim();
-          if (!cleanName) continue;
-          const key = cleanName.toLowerCase();
-          const existingIdx = existingByName.get(key);
+      const existingByName = new Map(
+        current
+          .filter((g) => !g.deleted)
+          .map((g) => [g.name.toLowerCase().trim(), current.indexOf(g)])
+      );
+      const next = [...current];
+      const toAdd: Guest[] = [];
 
-          if (existingIdx !== undefined && existingIdx >= 0) {
-            const prev = next[existingIdx]!;
-            next[existingIdx] = {
-              ...prev,
-              phone: prev.phone || (item.phone || '').trim(),
-              bookingRef: prev.bookingRef || (item.bookingRef || '').trim(),
-              medicalNotes: prev.medicalNotes || (item.medicalNotes || '').trim(),
-              updatedAt: now,
-              deleted: false,
-            };
-            continue;
-          }
+      for (const item of incoming) {
+        const cleanName = item.name.trim();
+        if (!cleanName) continue;
+        const key = cleanName.toLowerCase();
+        const existingIdx = existingByName.get(key);
 
-          existingByName.set(key, -1);
-          toAdd.push({
-            id: createId(),
-            name: cleanName,
-            partySize: normalizePartySize(item.partySize),
-            bootSize: item.bootSize.trim(),
-            height: item.height.trim(),
-            weight: item.weight.trim(),
-            medicalNotes: item.medicalNotes.trim(),
-            phone: (item.phone || '').trim(),
-            bookingRef: (item.bookingRef || '').trim(),
-            checkedIn: Boolean(item.checkedIn),
-            assignedGuide: (item.assignedGuide || '').trim(),
+        if (existingIdx !== undefined && existingIdx >= 0) {
+          const prev = next[existingIdx]!;
+          next[existingIdx] = {
+            ...prev,
+            phone: prev.phone || (item.phone || '').trim(),
+            bookingRef: prev.bookingRef || (item.bookingRef || '').trim(),
+            medicalNotes: prev.medicalNotes || (item.medicalNotes || '').trim(),
             updatedAt: now,
             deleted: false,
-          });
-          addedCount++;
+          };
+          continue;
         }
-        return [...toAdd, ...next];
-      });
-      schedulePush();
+
+        existingByName.set(key, -1);
+        toAdd.push({
+          id: createId(),
+          name: cleanName,
+          partySize: normalizePartySize(item.partySize),
+          bootSize: item.bootSize.trim(),
+          height: item.height.trim(),
+          weight: item.weight.trim(),
+          medicalNotes: item.medicalNotes.trim(),
+          phone: (item.phone || '').trim(),
+          bookingRef: (item.bookingRef || '').trim(),
+          checkedIn: Boolean(item.checkedIn),
+          assignedGuide: (item.assignedGuide || '').trim(),
+          updatedAt: now,
+          deleted: false,
+        });
+        addedCount++;
+      }
+
+      const updatedList = [...toAdd, ...next];
+      publishKeyUpdate(targetKey, updatedList);
+      setLoadedState({ key: targetKey, guests: updatedList });
+      void saveJson(targetKey, updatedList);
+      schedulePushForKey(targetKey, sharedKey, sharedEnabled);
       return addedCount;
     },
-    [schedulePush]
+    [storageKey, sharedKey, sharedEnabled, schedulePushForKey]
   );
 
   const updateGuest = useCallback(
     (id: string, patch: Partial<Omit<Guest, 'id'>>) => {
       const now = Date.now();
-      setRawGuests((current) =>
+      commitForCurrentKey((current) =>
         current.map((guest) => {
           if (guest.id !== id) return guest;
           const nextPartySize =
@@ -417,15 +524,14 @@ export function useRoster(
           };
         })
       );
-      schedulePush();
     },
-    [schedulePush]
+    [commitForCurrentKey]
   );
 
   const updateGuestMember = useCallback(
     (id: string, memberIdx: number, patch: Partial<GuestMember>) => {
       const now = Date.now();
-      setRawGuests((current) =>
+      commitForCurrentKey((current) =>
         current.map((guest) => {
           if (guest.id !== id) return guest;
           const members = getGuestMembers(guest);
@@ -453,50 +559,46 @@ export function useRoster(
           };
         })
       );
-      schedulePush();
     },
-    [schedulePush]
+    [commitForCurrentKey]
   );
 
   const toggleCheckedIn = useCallback(
     (id: string) => {
       const now = Date.now();
-      setRawGuests((current) =>
+      commitForCurrentKey((current) =>
         current.map((guest) =>
           guest.id === id
             ? { ...guest, checkedIn: !guest.checkedIn, updatedAt: now }
             : guest
         )
       );
-      schedulePush();
     },
-    [schedulePush]
+    [commitForCurrentKey]
   );
 
   const removeGuest = useCallback(
     (id: string) => {
       const now = Date.now();
-      setRawGuests((current) =>
+      commitForCurrentKey((current) =>
         sharedEnabled
           ? current.map((guest) =>
               guest.id === id ? { ...guest, deleted: true, updatedAt: now } : guest
             )
           : current.filter((guest) => guest.id !== id)
       );
-      schedulePush();
     },
-    [sharedEnabled, schedulePush]
+    [sharedEnabled, commitForCurrentKey]
   );
 
   const clearRoster = useCallback(() => {
     const now = Date.now();
-    setRawGuests((current) =>
+    commitForCurrentKey((current) =>
       sharedEnabled
         ? current.map((guest) => ({ ...guest, deleted: true, updatedAt: now }))
         : []
     );
-    schedulePush();
-  }, [sharedEnabled, schedulePush]);
+  }, [sharedEnabled, commitForCurrentKey]);
 
   return {
     guests,

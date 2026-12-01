@@ -395,9 +395,14 @@ export function ActiveTourProvider({ children }: { children: ReactNode }) {
 
   const isManualTripView = manualRouteId !== null;
 
+  const effectiveAssignmentIdx =
+    parsed.assignments.length > 0
+      ? Math.max(0, Math.min(selectedAssignmentIdx, parsed.assignments.length - 1))
+      : 0;
+
   const activeAssignment: GuideAssignment | null = isManualTripView
     ? null
-    : parsed.assignments[selectedAssignmentIdx] ?? null;
+    : parsed.assignments[effectiveAssignmentIdx] ?? null;
 
   const dayKey = useMemo(() => osloDateKey(selectedDate), [selectedDate]);
 
@@ -431,13 +436,13 @@ export function ActiveTourProvider({ children }: { children: ReactNode }) {
 
   const tourKey = useMemo(() => {
     if (isManualTripView && manualRouteId) {
-      return `ref_${manualRouteId}`;
+      return `ref_${dayKey}_${manualRouteId}`;
     }
     if (activeAssignment) {
-      return `${dayKey}_${activeAssignment.tourName.replace(/\s+/g, '_')}_${selectedAssignmentIdx}`;
+      return `${dayKey}_${activeAssignment.tourName.replace(/\s+/g, '_')}_${effectiveAssignmentIdx}`;
     }
     return `free_${dayKey}`;
-  }, [isManualTripView, manualRouteId, dayKey, activeAssignment, selectedAssignmentIdx]);
+  }, [isManualTripView, manualRouteId, dayKey, activeAssignment, effectiveAssignmentIdx]);
 
   const selectAssignment = useCallback(
     (idx: number) => {

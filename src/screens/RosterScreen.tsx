@@ -91,9 +91,13 @@ export function RosterScreen() {
 
   const [shareOverrides, setShareOverrides] = useState<Record<string, boolean>>({});
   const [guideFilter, setGuideFilter] = useState<string>('all');
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [expandedGuestId, setExpandedGuestId] = useState<string | null>(null);
 
   useEffect(() => {
     setGuideFilter('all');
+    setExpandedGuestId(null);
+    setShowAddForm(false);
   }, [tourKey]);
 
   const sharedEnabled = Boolean(
@@ -105,9 +109,6 @@ export function RosterScreen() {
     sharedEnabled,
     guideInitials: profile.initials || profile.fullName,
   });
-
-  const [showAddForm, setShowAddForm] = useState(false);
-  const [expandedGuestId, setExpandedGuestId] = useState<string | null>(null);
 
   const [showImportModal, setShowImportModal] = useState(false);
   const [pastedManifest, setPastedManifest] = useState('');
