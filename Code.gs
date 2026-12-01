@@ -2612,7 +2612,7 @@ function v2ClassifyCellBg(hexRaw) {
 function v2DetectVehicle(text) {
   var t = String(text || "");
   if (!t) return "";
-  var regex = /\b(?:carav?elle\s*#?\s*([234])|c([234])|(carav?elle)|(minibus)|(maxi[\s-]?taxis?)|(taxis?)|(shuttle)|(sprinter)|(bus))\s*(?:\b(up|down)\b(?:\s*(?:&|\/|\+|and)\s*\b(up|down)\b)?)?\b/gi;
+  var regex = /\b(?:carav?elle\s*#?\s*([234](?:\s*(?:\/|\bor\b)\s*#?(?:carav?elle\s*#?|c)?[234])+)|c([234](?:\s*(?:\/|\bor\b)\s*c?[234])+)|carav?elle\s*#?\s*([234])|c([234])|(carav?elle)|(minibus)|(maxi[\s-]?taxis?)|(taxis?)|(shuttle)|(sprinter)|(bus))(?:\s+\b(up|down)\b(?:\s*(?:&|\/|\+|and)\s*\b(up|down)\b)?)?\b/gi;
   var order = [];
   var dirByBase = {};
   var hasNumberedCaravelle = false;
@@ -2621,21 +2621,31 @@ function v2DetectVehicle(text) {
   while ((m = regex.exec(t)) !== null) {
     var base = "";
     if (m[1] || m[2]) {
-      base = "Caravelle #" + (m[1] || m[2]);
+      var rawNums = String(m[1] || m[2] || "").match(/[234]/g) || [];
+      var uniqueNums = [];
+      for (var ni = 0; ni < rawNums.length; ni++) {
+        if (uniqueNums.indexOf(rawNums[ni]) === -1) uniqueNums.push(rawNums[ni]);
+      }
+      base = uniqueNums.length > 1
+        ? ("Caravelle " + uniqueNums.join("/"))
+        : (uniqueNums.length === 1 ? ("Caravelle #" + uniqueNums[0]) : "Caravelle");
       hasNumberedCaravelle = true;
-    } else if (m[3]) {
-      base = "Caravelle";
-    } else if (m[4]) {
-      base = "Minibus";
+    } else if (m[3] || m[4]) {
+      base = "Caravelle #" + (m[3] || m[4]);
+      hasNumberedCaravelle = true;
     } else if (m[5]) {
-      base = "Maxi Taxi";
+      base = "Caravelle";
     } else if (m[6]) {
-      base = "Taxi";
+      base = "Minibus";
     } else if (m[7]) {
-      base = "Shuttle";
+      base = "Maxi Taxi";
     } else if (m[8]) {
-      base = "Sprinter";
+      base = "Taxi";
     } else if (m[9]) {
+      base = "Shuttle";
+    } else if (m[10]) {
+      base = "Sprinter";
+    } else if (m[11]) {
       base = "Bus";
     }
     if (!base) continue;
@@ -2644,8 +2654,8 @@ function v2DetectVehicle(text) {
       dirByBase[base] = {};
       order.push(base);
     }
-    var d1 = String(m[10] || "").toLowerCase();
-    var d2 = String(m[11] || "").toLowerCase();
+    var d1 = String(m[12] || "").toLowerCase();
+    var d2 = String(m[13] || "").toLowerCase();
     if (d1 === "up" || d1 === "down") dirByBase[base][d1] = true;
     if (d2 === "up" || d2 === "down") dirByBase[base][d2] = true;
   }

@@ -609,7 +609,7 @@ function normalizeShipCellValue(rawVal: string): string {
 export function detectVehiclesInText(text: string): string[] {
   if (!text) return [];
   const regex =
-    /\b(?:carav?elle\s*#?\s*([234])|c([234])|(carav?elle)|(minibus)|(maxi[\s-]?taxis?)|(taxis?)|(bus))(?:\s+\b(up|down)\b(?:\s*(?:&|\/|\+|and)\s*\b(up|down)\b)?)?\b/gi;
+    /\b(?:carav?elle\s*#?\s*([234](?:\s*(?:\/|\bor\b)\s*#?(?:carav?elle\s*#?|c)?[234])+)|c([234](?:\s*(?:\/|\bor\b)\s*c?[234])+)|carav?elle\s*#?\s*([234])|c([234])|(carav?elle)|(minibus)|(maxi[\s-]?taxis?)|(taxis?)|(bus))(?:\s+\b(up|down)\b(?:\s*(?:&|\/|\+|and)\s*\b(up|down)\b)?)?\b/gi;
   const order: string[] = [];
   const dirByBase = new Map<string, Set<'up' | 'down'>>();
   let hasNumberedCaravelle = false;
@@ -618,18 +618,28 @@ export function detectVehiclesInText(text: string): string[] {
   while ((match = regex.exec(text)) !== null) {
     let base: string | null = null;
     if (match[1] || match[2]) {
-      const num = match[1] || match[2];
+      const rawNums = (match[1] || match[2] || '').match(/[234]/g) ?? [];
+      const uniqueNums = Array.from(new Set(rawNums));
+      base =
+        uniqueNums.length > 1
+          ? `Caravelle ${uniqueNums.join('/')}`
+          : uniqueNums.length === 1
+            ? `Caravelle #${uniqueNums[0]}`
+            : 'Caravelle';
+      hasNumberedCaravelle = true;
+    } else if (match[3] || match[4]) {
+      const num = match[3] || match[4];
       base = `Caravelle #${num}`;
       hasNumberedCaravelle = true;
-    } else if (match[3]) {
-      base = 'Caravelle';
-    } else if (match[4]) {
-      base = 'Minibus';
     } else if (match[5]) {
-      base = 'Maxi Taxi';
+      base = 'Caravelle';
     } else if (match[6]) {
-      base = 'Taxi';
+      base = 'Minibus';
     } else if (match[7]) {
+      base = 'Maxi Taxi';
+    } else if (match[8]) {
+      base = 'Taxi';
+    } else if (match[9]) {
       base = 'Bus';
     }
 
@@ -641,8 +651,8 @@ export function detectVehiclesInText(text: string): string[] {
     }
 
     const dirs = dirByBase.get(base)!;
-    const d1 = (match[8] || '').toLowerCase();
-    const d2 = (match[9] || '').toLowerCase();
+    const d1 = (match[10] || '').toLowerCase();
+    const d2 = (match[11] || '').toLowerCase();
     if (d1 === 'up' || d1 === 'down') dirs.add(d1);
     if (d2 === 'up' || d2 === 'down') dirs.add(d2);
   }
