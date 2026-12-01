@@ -390,6 +390,15 @@ function parseIntOrZero(value: unknown): number {
   return Number.isFinite(num) && num > 0 ? num : 0;
 }
 
+function parseOptionalInt(value: unknown): number | null {
+  const raw = (value ?? '').toString().trim();
+  if (!raw) return null;
+  const m = /\d+/.exec(raw);
+  if (!m) return null;
+  const num = parseInt(m[0], 10);
+  return Number.isFinite(num) ? num : null;
+}
+
 function isTourColumn(colIndex: number, headerText: string): boolean {
   const clean = headerText.trim();
   if (!clean) return false;
@@ -1569,9 +1578,10 @@ export function parseGuideAssignments(
     const noteCols0Based: number[] = [c, c + 1];
 
     if (isShipBookingBlock) {
-      const onBoard = parseIntOrZero(row[c + 2]);
+      const forecast = parseIntOrZero(row[c + 1]);
+      const onBoardVal = parseOptionalInt(row[c + 2]);
       const shop = parseIntOrZero(row[c + 3]);
-      guestCount = onBoard + shop;
+      guestCount = (onBoardVal !== null ? onBoardVal : forecast) + shop;
 
       commentCols1Based.push(c + 3, c + 4);
       noteCols0Based.push(c + 2, c + 3);
@@ -1813,9 +1823,10 @@ export function parseCompanyDayOperations(
     const noteCols0Based: number[] = [c, c + 1];
 
     if (isShipBookingBlock) {
-      const onBoard = parseIntOrZero(row[c + 2]);
+      const forecast = parseIntOrZero(row[c + 1]);
+      const onBoardVal = parseOptionalInt(row[c + 2]);
       const shop = parseIntOrZero(row[c + 3]);
-      guestCount = onBoard + shop;
+      guestCount = (onBoardVal !== null ? onBoardVal : forecast) + shop;
 
       commentCols1Based.push(c + 3, c + 4);
       noteCols0Based.push(c + 2, c + 3);

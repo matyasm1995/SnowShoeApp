@@ -676,6 +676,15 @@ function pushParseIntOrZero(val) {
   return isFinite(n) && n > 0 ? n : 0;
 }
 
+function pushParseOptionalInt(val) {
+  var raw = String(val === null || val === undefined ? "" : val).trim();
+  if (!raw) return null;
+  var m = /\d+/.exec(raw);
+  if (!m) return null;
+  var n = parseInt(m[0], 10);
+  return isFinite(n) ? n : null;
+}
+
 function pushCellContainsInitials(cellValue, guideInitials) {
   var targetClean = String(guideInitials || "").trim();
   if (!targetClean) return false;
@@ -1031,6 +1040,7 @@ function pushFindStaffCol(headerRow, subscriber, values) {
 
 function pushSplitDriverClause(cellText) {
   var driverChunks = [];
+  var driverDirSets = {};
   var nonDriverAnyCase = {
     minibus: true, caravelle: true, carvelle: true, taxi: true, taxis: true,
     maxitaxi: true, maxi: true, bus: true, van: true,
@@ -1056,8 +1066,8 @@ function pushSplitDriverClause(cellText) {
     from: true, "with": true, our: true, extra: true, "private": true
   };
   var guideText = String(cellText || "").replace(
-    /([A-Za-zÆØÅæøå]{2,}(?:\s*(?:\/|\+|&)\s*[A-Za-zÆØÅæøå]{2,})*)\s+(?:\b(?:drives?|driver|driving)\b(?:\s+\b(?:up|down)\b)?|\b(?:up|down)\b)(?:\s*(?:&|\/|\+|and)\s*\b(?:up|down)\b)?/gi,
-    function(fullMatch, groupRaw) {
+    /([A-Za-zÆØÅæøå]{2,}(?:\s*(?:\/|\+|&)\s*[A-Za-zÆØÅæøå]{2,})*)\s+(?:\b(?:drives?|driver|driving)\b(?:\s+\b(up|down)\b)?|\b(up|down)\b)(?:\s*(?:&|\/|\+|and)\s*\b(up|down)\b)?/gi,
+    function(fullMatch, groupRaw, dirAfterVerb, dirStandalone, dirSecond) {
       var parts = String(groupRaw || "").split(/[^A-Za-zÆØÅæøå]+/).filter(function(t) {
         if (t.length < 2) return false;
         var low = t.toLowerCase();
@@ -1066,13 +1076,31 @@ function pushSplitDriverClause(cellText) {
         return true;
       });
       if (parts.length === 0) return fullMatch;
+      var d1 = String(dirAfterVerb || dirStandalone || "").toLowerCase();
+      var d2 = String(dirSecond || "").toLowerCase();
+      for (var pi = 0; pi < parts.length; pi++) {
+        var key = parts[pi].toLowerCase();
+        if (!driverDirSets[key]) driverDirSets[key] = {};
+        if (d1 === "up" || d1 === "down") driverDirSets[key][d1] = true;
+        if (d2 === "up" || d2 === "down") driverDirSets[key][d2] = true;
+      }
       driverChunks.push(parts.join("/"));
       return " ";
     }
   );
+  var driverDirections = {};
+  Object.keys(driverDirSets).forEach(function(k) {
+    var dirs = Object.keys(driverDirSets[k]);
+    if (dirs.length === 1) {
+      driverDirections[k] = dirs[0];
+    } else {
+      driverDirections[k] = "both";
+    }
+  });
   return {
     guideText: guideText,
-    driverText: driverChunks.join(" ")
+    driverText: driverChunks.join(" "),
+    driverDirections: driverDirections
   };
 }
 
@@ -1105,6 +1133,9 @@ function pushBuildNotificationForGuide(headerRow, row, fontLineRow, subscriber, 
       split.driverText.length > 0 && pushCellContainsInitials(split.driverText, initials);
     if (!isGuideMatch && !isDriverMatch) continue;
     var isDriverOnly = !isGuideMatch && isDriverMatch;
+    var driverDir = isDriverOnly
+      ? (split.driverDirections && split.driverDirections[initials.toLowerCase()]) || "both"
+      : "";
 
     var h1 = pushNormalizeHeader(headerRow[c + 1]).toLowerCase();
     var h2 = pushNormalizeHeader(headerRow[c + 2]).toLowerCase();
@@ -1114,7 +1145,10 @@ function pushBuildNotificationForGuide(headerRow, row, fontLineRow, subscriber, 
     var guestCount = 0;
     var shipName = null;
     if (isShipBlock) {
-      guestCount = pushParseIntOrZero(row[c + 2]) + pushParseIntOrZero(row[c + 3]);
+      var forecastPax = pushParseIntOrZero(row[c + 1]);
+      var onBoardVal = pushParseOptionalInt(row[c + 2]);
+      var shopPax = pushParseIntOrZero(row[c + 3]);
+      guestCount = (onBoardVal !== null ? onBoardVal : forecastPax) + shopPax;
       var maxShipCol = Math.max(c + 8, PUSH_SHIP_COL_BB);
       for (var s = c + 4; s <= Math.min(maxShipCol, headerRow.length - 1); s++) {
         if (pushNormalizeHeader(headerRow[s]).toLowerCase() === "ship" || s === PUSH_SHIP_COL_BB) {
@@ -1145,7 +1179,8 @@ function pushBuildNotificationForGuide(headerRow, row, fontLineRow, subscriber, 
       startMinutes: parsedTime ? parsedTime.startMinutes : 9999,
       startLabel: parsedTime ? parsedTime.startLabel : "",
       guestCount: guestCount,
-      isDriverOnly: isDriverOnly
+      isDriverOnly: isDriverOnly,
+      driverDir: driverDir
     });
   }
 
@@ -1179,7 +1214,9 @@ function pushBuildNotificationForGuide(headerRow, row, fontLineRow, subscriber, 
   if (tours.length > 0) {
     var summaries = tours.map(function(t) {
       var timePrefix = t.startLabel ? t.startLabel + " " : "";
-      var roleSuffix = t.isDriverOnly ? " [Driver]" : "";
+      var roleSuffix = t.isDriverOnly
+        ? (t.driverDir === "up" ? " [Drive up]" : t.driverDir === "down" ? " [Drive down]" : " [Driver]")
+        : "";
       var paxSuffix = t.guestCount > 0 ? " (" + t.guestCount + " pax)" : "";
       return timePrefix + t.tourName + roleSuffix + paxSuffix;
     });
@@ -2694,6 +2731,9 @@ function v2ExtractRichGuideDayState(values, notes, backgrounds, fontLines, comme
     if (!isGuideMatch && !isDriverMatch) continue;
 
     var isDriverOnly = !isGuideMatch && isDriverMatch;
+    var driverDir = isDriverOnly
+      ? (split.driverDirections && split.driverDirections[initials.toLowerCase()]) || "both"
+      : "";
     var h1 = pushNormalizeHeader(headerRow[c + 1]).toLowerCase();
     var h2 = pushNormalizeHeader(headerRow[c + 2]).toLowerCase();
     var h3 = pushNormalizeHeader(headerRow[c + 3]).toLowerCase();
@@ -2702,7 +2742,10 @@ function v2ExtractRichGuideDayState(values, notes, backgrounds, fontLines, comme
     var guestCount = 0;
     var shipName = null;
     if (isShipBlock) {
-      guestCount = pushParseIntOrZero(row[c + 2]) + pushParseIntOrZero(row[c + 3]);
+      var forecastPax = pushParseIntOrZero(row[c + 1]);
+      var onBoardVal = pushParseOptionalInt(row[c + 2]);
+      var shopPax = pushParseIntOrZero(row[c + 3]);
+      guestCount = (onBoardVal !== null ? onBoardVal : forecastPax) + shopPax;
       var maxShipCol = Math.max(c + 8, PUSH_SHIP_COL_BB);
       for (var s = c + 4; s <= Math.min(maxShipCol, headerRow.length - 1); s++) {
         if (pushNormalizeHeader(headerRow[s]).toLowerCase() === "ship" || s === PUSH_SHIP_COL_BB) {
@@ -2761,6 +2804,7 @@ function v2ExtractRichGuideDayState(values, notes, backgrounds, fontLines, comme
       statusColor: isCanceled ? "canceled" : bgStatus,
       isCanceled: isCanceled,
       isDriverOnly: isDriverOnly,
+      driverDir: driverDir,
       cellNote: cellNote,
       comments: cellComments
     });
@@ -2818,24 +2862,55 @@ function v2ExtractRichGuideDayState(values, notes, backgrounds, fontLines, comme
   };
 }
 
+function v2HumanizeMetSymbol(sym) {
+  var s = String(sym || "").toLowerCase().replace(/_(?:day|night|polartwilight)$/, "");
+  if (!s) return "";
+  if (s.indexOf("heavysnow") !== -1) return "heavy snow";
+  if (s.indexOf("lightsnowshowers") !== -1) return "light snow showers";
+  if (s.indexOf("snowshowers") !== -1) return "snow showers";
+  if (s.indexOf("lightsnow") !== -1) return "light snow";
+  if (s.indexOf("snow") !== -1) return "snow";
+  if (s.indexOf("sleet") !== -1) return "sleet";
+  if (s.indexOf("heavyrain") !== -1) return "heavy rain";
+  if (s.indexOf("lightrainshowers") !== -1) return "light rain showers";
+  if (s.indexOf("rainshowers") !== -1) return "rain showers";
+  if (s.indexOf("lightrain") !== -1) return "light rain";
+  if (s.indexOf("rain") !== -1) return "rain";
+  if (s.indexOf("fog") !== -1) return "fog";
+  if (s === "clearsky") return "clear skies";
+  if (s === "fair") return "mostly clear";
+  if (s === "partlycloudy") return "partly cloudy";
+  if (s === "cloudy") return "overcast";
+  return "";
+}
+
 function v2SummarizeMetSeriesForDate(series, dateIso) {
   if (!Array.isArray(series) || series.length === 0) return null;
 
   function summarizeItems(items) {
     var minT = null;
     var maxT = null;
+    var morningTemps = [];
+    var afternoonTemps = [];
     var maxWind = 0;
     var maxGust = 0;
     var totalPrecip = 0;
+    var cloudSum = 0;
+    var cloudCount = 0;
+    var skyCounts = {};
+    var precipSky = "";
     var count = 0;
 
     for (var i = 0; i < items.length; i++) {
       var item = items[i];
       var inst = item && item.data && item.data.instant && item.data.instant.details;
       if (!inst) continue;
+      var hr = item.time ? parseInt(Utilities.formatDate(new Date(item.time), "Europe/Oslo", "H"), 10) : 12;
       if (typeof inst.air_temperature === "number") {
         if (minT === null || inst.air_temperature < minT) minT = inst.air_temperature;
         if (maxT === null || inst.air_temperature > maxT) maxT = inst.air_temperature;
+        if (hr >= 8 && hr <= 12) morningTemps.push(inst.air_temperature);
+        if (hr >= 13 && hr <= 17) afternoonTemps.push(inst.air_temperature);
       }
       if (typeof inst.wind_speed === "number" && inst.wind_speed > maxWind) {
         maxWind = inst.wind_speed;
@@ -2843,20 +2918,61 @@ function v2SummarizeMetSeriesForDate(series, dateIso) {
       if (typeof inst.wind_speed_of_gust === "number" && inst.wind_speed_of_gust > maxGust) {
         maxGust = inst.wind_speed_of_gust;
       }
+      if (typeof inst.cloud_area_fraction === "number") {
+        cloudSum += inst.cloud_area_fraction;
+        cloudCount++;
+      }
       var next1 = item.data.next_1_hours && item.data.next_1_hours.details;
       if (next1 && typeof next1.precipitation_amount === "number") {
         totalPrecip += next1.precipitation_amount;
+      }
+      var sym =
+        (item.data.next_1_hours && item.data.next_1_hours.summary && item.data.next_1_hours.summary.symbol_code) ||
+        (item.data.next_6_hours && item.data.next_6_hours.summary && item.data.next_6_hours.summary.symbol_code) ||
+        "";
+      var skyLabel = v2HumanizeMetSymbol(sym);
+      if (skyLabel) {
+        skyCounts[skyLabel] = (skyCounts[skyLabel] || 0) + 1;
+        if (
+          !precipSky &&
+          (skyLabel.indexOf("snow") !== -1 || skyLabel.indexOf("sleet") !== -1 || skyLabel.indexOf("rain") !== -1 || skyLabel === "fog")
+        ) {
+          precipSky = skyLabel;
+        }
       }
       count++;
     }
 
     if (count === 0 || minT === null) return null;
+
+    var dominantSky = precipSky;
+    if (!dominantSky) {
+      var bestSkyCount = 0;
+      Object.keys(skyCounts).forEach(function(k) {
+        if (skyCounts[k] > bestSkyCount) {
+          bestSkyCount = skyCounts[k];
+          dominantSky = k;
+        }
+      });
+    }
+
+    function avgArr(arr) {
+      if (!arr.length) return null;
+      var s = 0;
+      for (var k = 0; k < arr.length; k++) s += arr[k];
+      return Math.round((s / arr.length) * 10) / 10;
+    }
+
     return {
       minTempC: Math.round(minT * 10) / 10,
       maxTempC: Math.round(maxT * 10) / 10,
+      morningTempC: avgArr(morningTemps),
+      afternoonTempC: avgArr(afternoonTemps),
       maxWindMs: Math.round(maxWind * 10) / 10,
       maxGustMs: Math.round(Math.max(maxGust, maxWind) * 10) / 10,
-      totalPrecipMm: Math.round(totalPrecip * 10) / 10
+      totalPrecipMm: Math.round(totalPrecip * 10) / 10,
+      sky: dominantSky || "mixed skies",
+      avgCloudPct: cloudCount > 0 ? Math.round(cloudSum / cloudCount) : null
     };
   }
 
@@ -2881,7 +2997,7 @@ function v2SummarizeMetSeriesForDate(series, dateIso) {
 }
 
 function v2FetchBriefingEnvironment(dateIso) {
-  var cacheKey = "briefing_env_v2_" + dateIso;
+  var cacheKey = "briefing_env_v3_" + dateIso;
   var cache = CacheService.getScriptCache();
   try {
     var cached = cache.get(cacheKey);
@@ -2993,27 +3109,40 @@ function v2BuildBriefingHighlights(guideState, env) {
   return tags.slice(0, 4);
 }
 
+function v2FormatDriverAction(driverDir) {
+  if (driverDir === "up") return "driving up";
+  if (driverDir === "down") return "driving down";
+  return "driving";
+}
+
 function v2ComposeSmartRulesMorningBriefing(guideState, env, dateIso, subscriber) {
   var sentences = [];
   var isMountain = guideState.tours.some(function(t) { return t.category === "hill_hike"; });
   var wx = (isMountain && env.kvaloya) ? env.kvaloya : (env.tromso || env.kvaloya);
 
-  if (guideState.tours.length > 0) {
-    var first = guideState.tours[0];
-    var timeStr = first.startLabel ? " at " + first.startLabel : "";
-    var paxStr = first.guestCount > 0 ? " with " + first.guestCount + " guests" : "";
-    var vehStr = first.vehicle ? " (" + first.vehicle + ")" : "";
-    var roleVerb = first.isDriverOnly ? "driving for" : "guiding";
-    if (guideState.tours.length === 1) {
-      sentences.push("You're " + roleVerb + " " + first.tourName + timeStr + paxStr + vehStr + ".");
-    } else {
-      var rest = guideState.tours.slice(1).map(function(t) {
-        return t.tourName + (t.startLabel ? " " + t.startLabel : "");
-      }).join(", ");
-      sentences.push(
-        "You have " + guideState.tours.length + " trips today: " + first.tourName + timeStr + paxStr + vehStr + ", plus " + rest + "."
-      );
+  var guidedTours = guideState.tours.filter(function(t) { return !t.isDriverOnly; });
+  var driverTours = guideState.tours.filter(function(t) { return t.isDriverOnly; });
+
+  if (guidedTours.length > 0 || driverTours.length > 0) {
+    var parts = [];
+    if (guidedTours.length > 0) {
+      var gList = guidedTours.map(function(t) {
+        var s = t.tourName + (t.startLabel ? " at " + t.startLabel : "");
+        if (t.guestCount > 0) s += " (" + t.guestCount + " pax)";
+        if (t.vehicle) s += " [" + t.vehicle + "]";
+        return s;
+      }).join(" and ");
+      parts.push("You're guiding " + gList);
     }
+    if (driverTours.length > 0) {
+      var dList = driverTours.map(function(t) {
+        var s = v2FormatDriverAction(t.driverDir) + " for " + t.tourName + (t.startLabel ? " at " + t.startLabel : "");
+        if (t.guestCount > 0) s += " (" + t.guestCount + " pax)";
+        return s;
+      }).join(" and ");
+      parts.push(guidedTours.length > 0 ? "plus only " + dList : "You're only " + dList);
+    }
+    sentences.push(parts.join(", ") + ".");
   } else {
     sentences.push("You're on base / Rental Center duty today (no guided trip assigned yet).");
   }
@@ -3023,12 +3152,13 @@ function v2ComposeSmartRulesMorningBriefing(guideState, env, dateIso, subscriber
       Math.round(wx.minTempC) !== Math.round(wx.maxTempC)
         ? Math.round(wx.minTempC) + "° to " + Math.round(wx.maxTempC) + "°C"
         : "around " + Math.round(wx.minTempC) + "°C";
+    var skyPart = wx.sky ? wx.sky + ", " : "";
     var effWind = Math.max(wx.maxWindMs || 0, (wx.maxGustMs || 0) * 0.75);
     var windPart =
       effWind >= 11
         ? "strong wind (" + Math.round(wx.maxWindMs) + " m/s, gusts " + Math.round(wx.maxGustMs) + " m/s)"
         : effWind >= 7
-          ? "windy (" + Math.round(wx.maxWindMs) + " m/s)"
+          ? "breezy (" + Math.round(wx.maxWindMs) + " m/s)"
           : "light wind";
     var prep = [];
     if (wx.minTempC <= -10 || (wx.minTempC <= -6 && effWind >= 8)) {
@@ -3038,7 +3168,7 @@ function v2ComposeSmartRulesMorningBriefing(guideState, env, dateIso, subscriber
       prep.push("waterproof shell");
     }
     var prepStr = prep.length > 0 ? " — pack " + prep.join(" and ") : "";
-    sentences.push("Expect " + tempPart + " and " + windPart + prepStr + ".");
+    sentences.push("Weather looks " + skyPart + tempPart + " with " + windPart + prepStr + ".");
   }
 
   if (isMountain && env.bridgePeakGustMs && env.bridgePeakGustMs >= 18) {
@@ -3094,15 +3224,24 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
   var wx = (isMountain && env.kvaloya) ? env.kvaloya : (env.tromso || env.kvaloya);
 
   var tripFacts = guideState.tours.map(function(t) {
-    return {
+    var item = {
       tour: t.tourName,
       start: t.startLabel || "scheduled",
       guests: t.guestCount,
       vehicle: t.vehicle || "unspecified",
-      role: t.isDriverOnly ? "driver" : "guide",
+      role: t.isDriverOnly ? "driver_only" : "guide",
       cellNote: t.cellNote || "",
       cellComments: t.comments || []
     };
+    if (t.isDriverOnly) {
+      item.drivingTask =
+        t.driverDir === "up"
+          ? "driving up only (not guiding)"
+          : t.driverDir === "down"
+            ? "driving down only (not guiding)"
+            : "driving only (not guiding)";
+    }
+    return item;
   });
 
   var contextJson = JSON.stringify({
@@ -3118,19 +3257,20 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
   });
 
   var prompt =
-    "You are an experienced Tromsø Outdoor lead guide texting a colleague their morning briefing before work.\n" +
-    "Write a natural, helpful 2–3 sentence message (max 280 characters, plain text, NO markdown, NO bullet points) using ONLY the facts in this JSON:\n" +
+    "You are an upbeat, experienced Tromsø Outdoor lead guide texting a colleague their morning briefing over coffee.\n" +
+    "Write a lively, genuinely useful 3–4 sentence message (max 380 characters, plain text, NO markdown, NO bullet points) using ONLY the facts in this JSON:\n" +
     contextJson + "\n\n" +
     "Style & accuracy rules:\n" +
-    "- Sound human and practical — NEVER mention the date string, NEVER say 'on tour duty', NEVER read raw labels like 'min temp', 'max wind', or '0 mm precipitation'.\n" +
-    "- Round temperatures to whole °C (e.g. 'around 0°C', '-9°C', '-4° to -1°C'). Say 'calm and dry' or 'dry' when precipitation is 0 and wind < 4 m/s.\n" +
-    "- Keep start time, guest count, and vehicle exact. Skip vehicle if 'unspecified' and skip guest count if 0.\n" +
-    "- Do NOT give clothing or layering advice in normal winter weather. ONLY mention clothing/gear if there is rain/wet weather (precip > 0.5 mm above 0°C -> waterproof shell) or extra cold (<= -10°C or harsh wind chill -> goggles & extra warm gloves/layers). Otherwise focus on snow/trail conditions, trip notes, or a friendly wish for a great tour.\n" +
+    "- Sound warm, sharp, and human — never robotic or list-like. NEVER mention the date string, NEVER say 'on tour duty', NEVER read raw field names like 'minTempC' or '0 mm'.\n" +
+    "- CRITICAL: Clearly separate guided tours (role='guide') from driver-only duties (role='driver_only')! When role='driver_only', explicitly state they are ONLY driving (including direction like 'driving down' or 'driving up' from drivingTask) so it never sounds like they are guiding that trip.\n" +
+    "- Keep start times, guest counts, and vehicles exact. Skip vehicle if 'unspecified' and skip guest count if 0.\n" +
+    "- Give a vivid, useful weather picture: mention sky/clouds or snow/rain (from weather.sky), morning-to-afternoon temperature trend if it shifts across 0°C or noticeably changes (using morningTempC & afternoonTempC, rounded to whole °C), wind/gust feel, and what that means for snow/tracks/visibility.\n" +
+    "- Do NOT give guide clothing or layering advice in normal winter weather. ONLY mention clothing/gear if there is rain/wet weather (precip > 0.5 mm above 0°C -> waterproof shell) or extra cold (<= -10°C or harsh wind chill -> goggles & extra warm gloves/layers).\n" +
     "- Mention Kvaløya bridge gusts ONLY if >= 18 m/s on a mountain trip, and avalanche danger ONLY if >= 3.\n" +
-    "- If cellComments, cellNote, or guideNotesColumnL has useful info (sizes, dietary, pickup, extra gear), include it naturally.\n\n" +
+    "- Weave in any useful cellComments, cellNote, or guideNotesColumnL naturally.\n\n" +
     "Good examples:\n" +
-    "- 'Morning Heli! You have Ski trip morning at 09:00 with 8 guests. Around 0°C, calm and dry on Tromsøya — watch for slightly icy or sticky snow on the tracks. Have a great tour!'\n" +
-    "- 'Morning Michal! Hill Hike at 09:30 with 6 guests (Car 3). Around -12°C and windy on Kvaløya — bring goggles and extra warm gloves. Note on cell: 2 vegetarian guests.'";
+    "- 'Morning Michal! Busy ski day ahead: you are guiding the 09:00 trip (8 pax) and 13:30 afternoon (5 pax), plus just driving down for the 14:15 HG ski and snowshoe trips (2 pax each). Tromsøya starts crisp at -3°C under partly cloudy skies before warming near +2°C with light winds, so expect firmer morning tracks softening up later. Heads up: new guides training AM!'\n" +
+    "- 'Morning Heli! You are leading the 09:30 Hill Hike on Kvaløya with 6 guests (Caravelle #3). Overcast skies around -12°C with brisk gusts up to 11 m/s — pack goggles and extra warm gloves, and expect wind-packed snow up high. Note on cell: 2 vegetarian guests.'";
 
   var modelsToTry = GEMINI_MODELS.slice();
   var triedAutoDiscover = false;
@@ -3144,7 +3284,7 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
         ":generateContent?key=" +
         encodeURIComponent(apiKey);
       var genConfig = {
-        temperature: 0.3,
+        temperature: 0.55,
         maxOutputTokens: 1024,
         thinkingConfig: { thinkingBudget: 0 }
       };
