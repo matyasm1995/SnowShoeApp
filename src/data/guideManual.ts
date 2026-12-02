@@ -93,7 +93,7 @@ export const GUIDE_MANUAL_SECTIONS: readonly ManualSection[] = [
       'Enabling Push on iPhone / Web: Open the Home Screen app and tap the "Enable 18:30 Tomorrow Schedule Push" banner (or use the Push card in Settings).',
       'Post-Trip Report Reminder (Android): Fires 15 minutes after a guided tour ends if not yet submitted (skipped for driver-only shifts). Tapping it opens the exact finished tour’s Post-Trip Report form, even when you have multiple tours on the same day.',
       'Check Settings → bottom info card to confirm your 18:30 Dispatch Push status. Save Settings whenever you change your initials or contract type to re-sync push registration.',
-      'Emergency · 113 (Red "+" button, top-right on every screen): Works 100% offline with live Decimal & DMS GPS coordinates (-32m Tromsø geoid offset), one-tap Call 113, Hjelp 113 shortcut, ASSIST accident steps, Accident / Incident Report Form link, and company/towing/taxi numbers.',
+      'Emergency · 113 (Red "+" button, top-right on every screen): Works 100% offline with live Decimal, DMS & UTM GPS coordinates, one-tap Call 113, SMS Position to Office, ASSIST accident steps, Accident / Incident Report Form link, and company/towing/taxi numbers.',
     ],
   },
 ];

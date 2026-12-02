@@ -21,7 +21,6 @@ import {
   MessageSquare,
   Phone,
   RefreshCw,
-  ShieldAlert,
   Ship,
 } from 'lucide-react-native';
 
@@ -74,7 +73,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 export function EmergencyHelpScreen() {
-  const { activeRoute, activeAssignment, profile } = useActiveTour();
+  const { profile } = useActiveTour();
   const { trackedRoute } = useTracking();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -242,21 +241,6 @@ export function EmergencyHelpScreen() {
     }
   };
 
-  const openHjelp113 = async () => {
-    if (Platform.OS === 'android') {
-      try {
-        const supported = await Linking.canOpenURL(CONFIG.links.hjelp113AppUri);
-        if (supported) {
-          await Linking.openURL(CONFIG.links.hjelp113AppUri);
-          return;
-        }
-      } catch {}
-    }
-    await dial('113');
-  };
-
-  const contextRoute = trackedRoute ?? (activeAssignment ? activeRoute : null);
-
   const utm = useMemo(
     () => (coords ? latLonToUtm(coords.lat, coords.lon) : null),
     [coords]
@@ -269,9 +253,8 @@ export function EmergencyHelpScreen() {
     const guideName = (profile.fullName || profile.initials || 'Guide').trim();
     const lines: string[] = [`TO Guide Position (${guideName})`];
 
-    if (contextRoute) {
-      const pax = activeAssignment ? ` · ${activeAssignment.guestCount} pax` : '';
-      lines.push(`Tour: ${contextRoute.name} (${contextRoute.area})${pax}`);
+    if (trackedRoute) {
+      lines.push(`Tracking: ${trackedRoute.name}`);
     }
 
     if (coords) {
@@ -374,19 +357,7 @@ export function EmergencyHelpScreen() {
         </Pressable>
       </View>
 
-      {/* 2. Active Area Context (only shown when on a tour or live tracking) */}
-      {contextRoute ? (
-        <View style={sharedStyles.card}>
-          <Text style={styles.contextLabel}>ACTIVE AREA / TOUR</Text>
-          <Text style={styles.contextTitle}>{contextRoute.name}</Text>
-          <Text style={styles.contextSub}>
-            Area: {contextRoute.area}
-            {activeAssignment ? ` · ${activeAssignment.guestCount} guests` : ''}
-          </Text>
-        </View>
-      ) : null}
-
-      {/* 3. Call 113, Hjelp 113 & SMS Position to Office */}
+      {/* 2. Call 113 & SMS Position to Office */}
       <Pressable
         accessibilityRole="button"
         onPress={() => void dial('113')}
@@ -397,15 +368,6 @@ export function EmergencyHelpScreen() {
           <Text style={styles.callTitle}>Call 113</Text>
           <Text style={styles.callSub}>Norwegian Medical Emergency</Text>
         </View>
-      </Pressable>
-
-      <Pressable
-        accessibilityRole="button"
-        onPress={() => void openHjelp113()}
-        style={({ pressed }) => [touchTarget, styles.appBtn, pressed && styles.pressed]}
-      >
-        <ShieldAlert color={colors.text} size={22} />
-        <Text style={styles.appBtnText}>Open Official Hjelp 113 App</Text>
       </Pressable>
 
       <View style={styles.smsCard}>
@@ -458,7 +420,7 @@ export function EmergencyHelpScreen() {
             <Text style={styles.smsBtnSub}>
               {coords
                 ? 'Includes Decimal, UTM, Maps & Norgeskart links'
-                : 'GPS pending — sends tour info immediately'}
+                : 'GPS pending — waiting for satellite fix'}
             </Text>
           </View>
         </Pressable>
@@ -653,9 +615,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   refreshBtnText: { color: colors.text, fontSize: 15, fontWeight: '800' },
-  contextLabel: { color: colors.textSecondary, fontSize: 11, fontWeight: '800' },
-  contextTitle: { color: colors.text, fontSize: 18, fontWeight: '800', marginTop: 4 },
-  contextSub: { color: colors.textSecondary, fontSize: 14, marginTop: 2 },
   callBtn: {
     flexDirection: 'row',
     gap: 14,
@@ -667,16 +626,6 @@ const styles = StyleSheet.create({
   callCopy: { flex: 1 },
   callTitle: { color: colors.text, fontSize: 24, fontWeight: '900' },
   callSub: { color: '#FEE2E2', fontSize: 14, fontWeight: '600' },
-  appBtn: {
-    flexDirection: 'row',
-    gap: 10,
-    backgroundColor: colors.surface,
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: 16,
-    paddingHorizontal: 16,
-  },
-  appBtnText: { color: colors.text, fontSize: 16, fontWeight: '800' },
   smsCard: {
     backgroundColor: colors.surface,
     borderColor: colors.border,
