@@ -62,9 +62,20 @@ const TRACKING_PLATFORM: TrackingPlatform =
   Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web';
 const DEFAULT_GEOID_OFFSET_M = getDefaultGeoidOffsetM(TRACKING_PLATFORM);
 
-const ELEVATION_GATE_STREAK_REQUIRED = 3;
+const ELEVATION_GATE_STREAK_REQUIRED = 2;
 const DISTANCE_GATE_STREAK_REQUIRED = 2;
 const AUTO_CALIBRATION_WINDOW_MS = 5 * 60 * 1000;
+
+function getLocationTuning(route: ActivityRoute | null) {
+  const isFastActivity = route?.category === 'fatbike';
+  return {
+    accuracy: Location.Accuracy.High,
+    timeInterval: isFastActivity ? 12_000 : 20_000,
+    distanceInterval: isFastActivity ? 20 : 15,
+    deferredUpdatesInterval: isFastActivity ? 35_000 : 60_000,
+    deferredUpdatesDistance: isFastActivity ? 60 : 45,
+  };
+}
 
 export type GatePaceStatus = 'upcoming' | 'reached' | 'late' | 'turnaround_now';
 
@@ -174,6 +185,7 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
   const [recordedTrack, setRecordedTrack] = useState<RecordedTrack | null>(null);
   const [lastCompletedTrack, setLastCompletedTrack] = useState<RecordedTrack | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [isAppActive, setIsAppActive] = useState(() => AppState.currentState === 'active');
 
   const watcherRef = useRef<Location.LocationSubscription | null>(null);
   const altitudeWindowRef = useRef<AltitudeWindowEntry[]>([]);
@@ -182,6 +194,7 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
 
   // Refs synced with latest state so background/foreground GPS callbacks never read stale closures
   const trackingActiveRef = useRef(trackingActive);
+  const backgroundServiceActiveRef = useRef(backgroundServiceActive);
   const trackedRouteRef = useRef<ActivityRoute | null>(null);
   const trailStartedAtRef = useRef<Date | null>(trailStartedAt);
   const altitudeOffsetRef = useRef(altitudeOffset);
@@ -193,6 +206,7 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
   }, [trackedRouteId]);
 
   trackingActiveRef.current = trackingActive;
+  backgroundServiceActiveRef.current = backgroundServiceActive;
   trackedRouteRef.current = trackedRoute;
   trailStartedAtRef.current = trailStartedAt;
   altitudeOffsetRef.current = altitudeOffset;
@@ -287,26 +301,30 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const attachForegroundWatcher = useCallback(async () => {
-    stopForegroundWatcher();
-    watcherRef.current = await Location.watchPositionAsync(
-      {
-        accuracy: Location.Accuracy.BestForNavigation,
-        timeInterval: 4000,
-        distanceInterval: 6,
-      },
-      (loc) => {
-        ingestSample({
-          lat: loc.coords.latitude,
-          lon: loc.coords.longitude,
-          alt: loc.coords.altitude,
-          accuracy: loc.coords.accuracy,
-          altitudeAccuracy: loc.coords.altitudeAccuracy ?? null,
-          timestamp: loc.timestamp ?? Date.now(),
-        });
-      }
-    );
-  }, [ingestSample, stopForegroundWatcher]);
+  const attachForegroundWatcher = useCallback(
+    async (route: ActivityRoute | null) => {
+      stopForegroundWatcher();
+      const tuning = getLocationTuning(route);
+      watcherRef.current = await Location.watchPositionAsync(
+        {
+          accuracy: tuning.accuracy,
+          timeInterval: tuning.timeInterval,
+          distanceInterval: tuning.distanceInterval,
+        },
+        (loc) => {
+          ingestSample({
+            lat: loc.coords.latitude,
+            lon: loc.coords.longitude,
+            alt: loc.coords.altitude,
+            accuracy: loc.coords.accuracy,
+            altitudeAccuracy: loc.coords.altitudeAccuracy ?? null,
+            timestamp: loc.timestamp ?? Date.now(),
+          });
+        }
+      );
+    },
+    [ingestSample, stopForegroundWatcher]
+  );
 
   useEffect(() => {
     let mounted = true;
@@ -392,17 +410,25 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
         trackingActiveRef.current = true;
         setTrackingActive(true);
 
+        // Run a single GPS stream: if the background task is already active on native,
+        // do NOT open a second duplicate watchPositionAsync stream.
         try {
+          let isBgRunning = false;
           if (Platform.OS !== 'web') {
-            const isBgRunning = await Location.hasStartedLocationUpdatesAsync(
+            isBgRunning = await Location.hasStartedLocationUpdatesAsync(
               BACKGROUND_LOCATION_TASK
             );
-            if (mounted) setBackgroundServiceActive(isBgRunning);
+            if (mounted) {
+              backgroundServiceActiveRef.current = isBgRunning;
+              setBackgroundServiceActive(isBgRunning);
+            }
           }
-          await attachForegroundWatcher();
+          if (!isBgRunning) {
+            await attachForegroundWatcher(route);
+          }
         } catch {
           try {
-            await attachForegroundWatcher();
+            await attachForegroundWatcher(route);
           } catch {}
         }
       }
@@ -412,17 +438,28 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
       ingestSample(incoming);
     });
 
-    // Re-sync any breadcrumbs persisted by the background task while the screen was locked
+    // Pause UI clock & foreground-only fallback watcher while locked; re-sync on resume
     const appStateSub = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active' && trackingActiveRef.current) {
-        void loadRecordedTrack().then((stored) => {
-          if (!stored || !trackingActiveRef.current) return;
-          const merged = mergeRecordedTracks(recordedTrackRef.current, stored);
-          if (merged && merged.points.length !== (recordedTrackRef.current?.points.length ?? 0)) {
-            recordedTrackRef.current = merged;
-            setRecordedTrack(merged);
+      const active = nextState === 'active';
+      setIsAppActive(active);
+
+      if (active) {
+        setNowMs(Date.now());
+        if (trackingActiveRef.current) {
+          void loadRecordedTrack().then((stored) => {
+            if (!stored || !trackingActiveRef.current) return;
+            const merged = mergeRecordedTracks(recordedTrackRef.current, stored);
+            if (merged && merged.points.length !== (recordedTrackRef.current?.points.length ?? 0)) {
+              recordedTrackRef.current = merged;
+              setRecordedTrack(merged);
+            }
+          });
+          if (!backgroundServiceActiveRef.current && !watcherRef.current) {
+            void attachForegroundWatcher(trackedRouteRef.current).catch(() => {});
           }
-        });
+        }
+      } else if (!backgroundServiceActiveRef.current) {
+        stopForegroundWatcher();
       }
     });
 
@@ -435,10 +472,11 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
   }, [attachForegroundWatcher, ingestSample, stopForegroundWatcher]);
 
   useEffect(() => {
-    if (!trackingActive) return;
+    if (!trackingActive || !isAppActive) return;
+    setNowMs(Date.now());
     const timer = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [trackingActive]);
+  }, [trackingActive, isAppActive]);
 
   useEffect(() => {
     if (!trackingActive || !trackedRouteId || !trailStartedAt) return;
@@ -634,17 +672,61 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
       setTrackingActive(true);
       void saveRecordedTrack(freshTrack);
 
-      // 1. Immediately start foreground watcher so fresh 3D GPS updates arrive with zero delay
-      try {
-        await attachForegroundWatcher();
-      } catch (err) {
-        trackingActiveRef.current = false;
-        setTrackingActive(false);
-        setGpsError(err instanceof Error ? err.message : 'Unable to start GPS.');
-        return;
+      // 1. Prefer a single battery-optimized background GPS stream on native (avoid duplicate FusedLocationProvider listeners!)
+      stopForegroundWatcher();
+      let bgStarted = false;
+      const tuning = getLocationTuning(route);
+
+      if (Platform.OS !== 'web') {
+        try {
+          let bg = await Location.getBackgroundPermissionsAsync();
+          if (bg.status !== 'granted') {
+            const alreadyAsked = await AsyncStorage.getItem(ASKED_BG_LOCATION_KEY);
+            if (alreadyAsked !== 'true') {
+              await AsyncStorage.setItem(ASKED_BG_LOCATION_KEY, 'true');
+              bg = await Location.requestBackgroundPermissionsAsync();
+            }
+          }
+          if (bg.status === 'granted') {
+            await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, {
+              accuracy: tuning.accuracy,
+              timeInterval: tuning.timeInterval,
+              distanceInterval: tuning.distanceInterval,
+              deferredUpdatesInterval: tuning.deferredUpdatesInterval,
+              deferredUpdatesDistance: tuning.deferredUpdatesDistance,
+              activityType: Location.ActivityType.Fitness,
+              foregroundService: {
+                notificationTitle: `Tracking ${route.shortLabel}`,
+                notificationBody: 'TO Guides is monitoring elevation and recording your GPX track.',
+                notificationColor: colors.accent,
+              },
+            });
+            bgStarted = true;
+            backgroundServiceActiveRef.current = true;
+            setBackgroundServiceActive(true);
+          } else {
+            backgroundServiceActiveRef.current = false;
+            setBackgroundServiceActive(false);
+          }
+        } catch {
+          backgroundServiceActiveRef.current = false;
+          setBackgroundServiceActive(false);
+        }
       }
 
-      // 2. Request a FRESH high-accuracy fix (never use stale getLastKnownPositionAsync for altitude!)
+      // 2. Fallback to foreground watcher only on web or if background location permission wasn't granted
+      if (!bgStarted) {
+        try {
+          await attachForegroundWatcher(route);
+        } catch (err) {
+          trackingActiveRef.current = false;
+          setTrackingActive(false);
+          setGpsError(err instanceof Error ? err.message : 'Unable to start GPS.');
+          return;
+        }
+      }
+
+      // 3. Request one FRESH high-accuracy fix right away (never use stale getLastKnownPositionAsync for altitude!)
       try {
         const initial = await Location.getCurrentPositionAsync({
           accuracy: Location.Accuracy.High,
@@ -660,37 +742,8 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
           });
         }
       } catch {}
-
-      // 3. Start background location service safely non-blocking (native only)
-      if (Platform.OS !== 'web') {
-        try {
-          let bg = await Location.getBackgroundPermissionsAsync();
-          if (bg.status !== 'granted') {
-            const alreadyAsked = await AsyncStorage.getItem(ASKED_BG_LOCATION_KEY);
-            if (alreadyAsked !== 'true') {
-              await AsyncStorage.setItem(ASKED_BG_LOCATION_KEY, 'true');
-              bg = await Location.requestBackgroundPermissionsAsync();
-            }
-          }
-          if (bg.status === 'granted') {
-            await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, {
-              accuracy: Location.Accuracy.BestForNavigation,
-              timeInterval: 4000,
-              distanceInterval: 6,
-              foregroundService: {
-                notificationTitle: `Tracking ${route.shortLabel}`,
-                notificationBody: 'TO Guides is monitoring elevation and recording your GPX track.',
-                notificationColor: colors.accent,
-              },
-            });
-            setBackgroundServiceActive(true);
-          }
-        } catch {
-          setBackgroundServiceActive(false);
-        }
-      }
     },
-    [attachForegroundWatcher, ingestSample]
+    [attachForegroundWatcher, ingestSample, stopForegroundWatcher]
   );
 
   const stopTracking = useCallback(async () => {
@@ -722,6 +775,7 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
     gateStreakRef.current = {};
     autoCalDoneRef.current = false;
     trackingActiveRef.current = false;
+    backgroundServiceActiveRef.current = false;
     trackedRouteRef.current = null;
     trailStartedAtRef.current = null;
     recordedTrackRef.current = null;

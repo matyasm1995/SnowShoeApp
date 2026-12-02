@@ -151,7 +151,7 @@ export interface AltitudeWindowEntry {
 }
 
 const MAX_ALTITUDE_WINDOW = 5;
-const ALTITUDE_WINDOW_MAX_AGE_MS = 90_000;
+const ALTITUDE_WINDOW_MAX_AGE_MS = 180_000;
 
 export function pushAltitudeSample(
   window: readonly AltitudeWindowEntry[],
