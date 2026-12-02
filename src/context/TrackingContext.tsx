@@ -10,7 +10,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import {
   getRouteById,
@@ -21,11 +21,18 @@ import {
 } from '../data/routes';
 import {
   BACKGROUND_LOCATION_TASK,
+  clearLastCompletedTrack as clearStoredLastCompletedTrack,
+  clearRecordedTrack,
   clearTrackingSession,
+  loadLastCompletedTrack,
   loadLastTrackingSample,
+  loadRecordedTrack,
   loadTrackingSession,
+  saveLastCompletedTrack,
+  saveRecordedTrack,
   saveTrackingSession,
   subscribeBackgroundSamples,
+  type RecordedTrack,
   type TrackingSample,
 } from '../services/backgroundTracking';
 import { colors } from '../theme';
@@ -34,9 +41,30 @@ import {
   estimateReturnEta,
   type ReturnEtaEstimate,
 } from '../utils/returnPacing';
+import {
+  buildNextTrackPoints,
+  computeMedianAltitudeM,
+  evaluateTrailheadCalibration,
+  extractValidRawAltitudeM,
+  getDefaultGeoidOffsetM,
+  pushAltitudeSample,
+  sanitizePersistedAltitudeOffset,
+  shiftRecordedTrackElevations,
+  summarizeRecordedTrack,
+  type AltitudeWindowEntry,
+  type CalibrationCheckResult,
+  type RecordedTrackSummary,
+  type TrackingPlatform,
+} from '../utils/trackingMath';
 
-const TROMSO_DEFAULT_GEOID_OFFSET_M = -32;
 const ASKED_BG_LOCATION_KEY = 'pref:asked_bg_location_v1';
+const TRACKING_PLATFORM: TrackingPlatform =
+  Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web';
+const DEFAULT_GEOID_OFFSET_M = getDefaultGeoidOffsetM(TRACKING_PLATFORM);
+
+const ELEVATION_GATE_STREAK_REQUIRED = 3;
+const DISTANCE_GATE_STREAK_REQUIRED = 2;
+const AUTO_CALIBRATION_WINDOW_MS = 5 * 60 * 1000;
 
 export type GatePaceStatus = 'upcoming' | 'reached' | 'late' | 'turnaround_now';
 
@@ -56,6 +84,7 @@ export interface TrackingContextValue {
   gpsError: string | null;
   rawAltitudeM: number | null;
   effectiveAltitudeM: number | null;
+  altitudeOffsetM: number;
   isCalibrated: boolean;
   accuracyMeters: number | null;
   distanceAlongTrackKm: number;
@@ -68,6 +97,9 @@ export interface TrackingContextValue {
   turnaroundDistanceKm: number | null;
   turnaroundElevationM: number | null;
   returnProgressPct: number;
+  recordedTrack: RecordedTrack | null;
+  recordedStats: RecordedTrackSummary;
+  lastCompletedTrack: RecordedTrack | null;
   getReturnEta: (
     route: ActivityRoute,
     tourEndMinutes: number | null,
@@ -82,7 +114,9 @@ export interface TrackingContextValue {
   stopTracking: () => Promise<void>;
   startReturnNow: () => void;
   cancelReturnMode: () => void;
-  calibrateAtParking: (route: ActivityRoute) => void;
+  calibrateAtParking: (route: ActivityRoute) => CalibrationCheckResult;
+  resetAltitudeCalibration: () => void;
+  clearLastCompletedTrack: () => Promise<void>;
   toggleManualGate: (gateId: string) => void;
 }
 
@@ -105,13 +139,30 @@ function datesMapToIso(map: Record<string, Date>): Record<string, string> {
   return out;
 }
 
+function mergeRecordedTracks(
+  primary: RecordedTrack | null,
+  secondary: RecordedTrack | null
+): RecordedTrack | null {
+  if (!primary) return secondary;
+  if (!secondary) return primary;
+  if (primary.startedAtIso !== secondary.startedAtIso || primary.routeId !== secondary.routeId) {
+    return primary.points.length >= secondary.points.length ? primary : secondary;
+  }
+  const byTs = new Map<number, RecordedTrack['points'][number]>();
+  for (const pt of secondary.points) byTs.set(pt.ts, pt);
+  for (const pt of primary.points) byTs.set(pt.ts, pt);
+  const mergedPoints = Array.from(byTs.values()).sort((a, b) => a.ts - b.ts);
+  return { ...primary, points: mergedPoints };
+}
+
 export function TrackingProvider({ children }: { children: ReactNode }) {
   const [trackingActive, setTrackingActive] = useState(false);
   const [backgroundServiceActive, setBackgroundServiceActive] = useState(false);
   const [trackedRouteId, setTrackedRouteId] = useState<string | null>(null);
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [sample, setSample] = useState<TrackingSample | null>(null);
-  const [altitudeOffset, setAltitudeOffset] = useState<number>(TROMSO_DEFAULT_GEOID_OFFSET_M);
+  const [filteredRawAltM, setFilteredRawAltM] = useState<number | null>(null);
+  const [altitudeOffset, setAltitudeOffset] = useState<number>(DEFAULT_GEOID_OFFSET_M);
   const [isCalibrated, setIsCalibrated] = useState(false);
   const [trailStartedAt, setTrailStartedAt] = useState<Date | null>(null);
   const [autoGatesReached, setAutoGatesReached] = useState<Record<string, Date>>({});
@@ -120,13 +171,114 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
   const [returnStartedAt, setReturnStartedAt] = useState<Date | null>(null);
   const [turnaroundDistanceKm, setTurnaroundDistanceKm] = useState<number | null>(null);
   const [turnaroundElevationM, setTurnaroundElevationM] = useState<number | null>(null);
+  const [recordedTrack, setRecordedTrack] = useState<RecordedTrack | null>(null);
+  const [lastCompletedTrack, setLastCompletedTrack] = useState<RecordedTrack | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const watcherRef = useRef<Location.LocationSubscription | null>(null);
+  const altitudeWindowRef = useRef<AltitudeWindowEntry[]>([]);
+  const gateStreakRef = useRef<Record<string, number>>({});
+  const autoCalDoneRef = useRef<boolean>(false);
+
+  // Refs synced with latest state so background/foreground GPS callbacks never read stale closures
+  const trackingActiveRef = useRef(trackingActive);
+  const trackedRouteRef = useRef<ActivityRoute | null>(null);
+  const trailStartedAtRef = useRef<Date | null>(trailStartedAt);
+  const altitudeOffsetRef = useRef(altitudeOffset);
+  const isCalibratedRef = useRef(isCalibrated);
+  const recordedTrackRef = useRef<RecordedTrack | null>(recordedTrack);
 
   const trackedRoute: ActivityRoute | null = useMemo(() => {
     return trackedRouteId ? getRouteById(trackedRouteId) : null;
   }, [trackedRouteId]);
+
+  trackingActiveRef.current = trackingActive;
+  trackedRouteRef.current = trackedRoute;
+  trailStartedAtRef.current = trailStartedAt;
+  altitudeOffsetRef.current = altitudeOffset;
+  isCalibratedRef.current = isCalibrated;
+  recordedTrackRef.current = recordedTrack;
+
+  const ingestSample = useCallback((incoming: TrackingSample) => {
+    setSample(incoming);
+
+    const validRawAlt = extractValidRawAltitudeM(incoming, TRACKING_PLATFORM);
+    let currentOffset = altitudeOffsetRef.current;
+
+    if (validRawAlt !== null) {
+      const nextWindow = pushAltitudeSample(
+        altitudeWindowRef.current,
+        validRawAlt,
+        incoming.timestamp
+      );
+      altitudeWindowRef.current = nextWindow;
+      const medianAlt = computeMedianAltitudeM(nextWindow);
+      if (medianAlt !== null) {
+        setFilteredRawAltM(medianAlt);
+      }
+
+      // Safe one-time auto-calibration at standard trailhead from a fresh high-accuracy 3D fix
+      const route = trackedRouteRef.current;
+      const started = trailStartedAtRef.current;
+      if (
+        trackingActiveRef.current &&
+        route &&
+        started &&
+        !isCalibratedRef.current &&
+        !autoCalDoneRef.current &&
+        Date.now() - started.getTime() <= AUTO_CALIBRATION_WINDOW_MS
+      ) {
+        const cal = evaluateTrailheadCalibration({
+          sample: incoming,
+          trailheadLat: route.trailhead.latitude,
+          trailheadLon: route.trailhead.longitude,
+          trailheadElevationM: route.trailhead.elevationMeters,
+          routeShortLabel: route.shortLabel,
+          platform: TRACKING_PLATFORM,
+          mode: 'auto',
+          nowMs: Date.now(),
+        });
+        if (cal.ok && cal.offsetM !== undefined) {
+          const delta = cal.offsetM - currentOffset;
+          currentOffset = cal.offsetM;
+          altitudeOffsetRef.current = cal.offsetM;
+          isCalibratedRef.current = true;
+          autoCalDoneRef.current = true;
+          setAltitudeOffset(cal.offsetM);
+          setIsCalibrated(true);
+          if (recordedTrackRef.current && delta !== 0) {
+            const shifted: RecordedTrack = {
+              ...recordedTrackRef.current,
+              points: shiftRecordedTrackElevations(recordedTrackRef.current.points, delta),
+            };
+            recordedTrackRef.current = shifted;
+            setRecordedTrack(shifted);
+            void saveRecordedTrack(shifted);
+          }
+        }
+      }
+    }
+
+    // Append filtered breadcrumb to the live recorded track
+    const activeTrack = recordedTrackRef.current;
+    if (trackingActiveRef.current && activeTrack) {
+      const nextPoints = buildNextTrackPoints(
+        activeTrack.points,
+        incoming,
+        currentOffset,
+        TRACKING_PLATFORM
+      );
+      if (nextPoints !== activeTrack.points) {
+        const updatedTrack: RecordedTrack = {
+          ...activeTrack,
+          points: nextPoints,
+        };
+        recordedTrackRef.current = updatedTrack;
+        setRecordedTrack(updatedTrack);
+        void saveRecordedTrack(updatedTrack);
+      }
+    }
+  }, []);
 
   const stopForegroundWatcher = useCallback(() => {
     if (watcherRef.current) {
@@ -144,33 +296,59 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
         distanceInterval: 6,
       },
       (loc) => {
-        setSample({
+        ingestSample({
           lat: loc.coords.latitude,
           lon: loc.coords.longitude,
           alt: loc.coords.altitude,
           accuracy: loc.coords.accuracy,
+          altitudeAccuracy: loc.coords.altitudeAccuracy ?? null,
           timestamp: loc.timestamp ?? Date.now(),
         });
       }
     );
-  }, [stopForegroundWatcher]);
+  }, [ingestSample, stopForegroundWatcher]);
 
   useEffect(() => {
     let mounted = true;
     void (async () => {
-      const [session, lastSample] = await Promise.all([
+      const [session, lastSample, storedTrack, storedCompleted] = await Promise.all([
         loadTrackingSession(),
         loadLastTrackingSample(),
+        loadRecordedTrack(),
+        loadLastCompletedTrack(),
       ]);
       if (!mounted) return;
-      if (lastSample) setSample(lastSample);
+
+      if (storedCompleted) {
+        setLastCompletedTrack(storedCompleted);
+      }
+
+      if (lastSample) {
+        setSample(lastSample);
+        const validAlt = extractValidRawAltitudeM(lastSample, TRACKING_PLATFORM);
+        if (validAlt !== null) {
+          altitudeWindowRef.current = [{ rawAltM: validAlt, timestamp: lastSample.timestamp }];
+          setFilteredRawAltM(validAlt);
+        }
+      }
 
       if (session) {
         const started = new Date(session.trailStartedAtIso);
+        const validStart = Number.isNaN(started.getTime()) ? new Date() : started;
+        const route = getRouteById(session.routeId);
+        const sanitized = sanitizePersistedAltitudeOffset(
+          session.altitudeOffset,
+          session.isCalibrated,
+          TRACKING_PLATFORM
+        );
+
         setTrackedRouteId(session.routeId);
-        setTrailStartedAt(Number.isNaN(started.getTime()) ? new Date() : started);
-        setAltitudeOffset(session.altitudeOffset);
-        setIsCalibrated(session.isCalibrated);
+        setTrailStartedAt(validStart);
+        setAltitudeOffset(sanitized.altitudeOffset);
+        setIsCalibrated(sanitized.isCalibrated);
+        altitudeOffsetRef.current = sanitized.altitudeOffset;
+        isCalibratedRef.current = sanitized.isCalibrated;
+        autoCalDoneRef.current = sanitized.isCalibrated;
         setAutoGatesReached(isoMapToDates(session.autoGatesReached));
         setManualGatesReached(isoMapToDates(session.manualGatesReached));
         const restoredReturning = Boolean(session.isReturning);
@@ -191,6 +369,27 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
             ? session.turnaroundElevationM
             : null
         );
+
+        const initialTrack: RecordedTrack | null =
+          storedTrack && storedTrack.routeId === session.routeId
+            ? storedTrack
+            : route
+              ? {
+                  routeId: route.id,
+                  routeName: route.name,
+                  routeShortLabel: route.shortLabel,
+                  category: route.category,
+                  startedAtIso: validStart.toISOString(),
+                  endedAtIso: null,
+                  points: [],
+                }
+              : null;
+        if (initialTrack) {
+          recordedTrackRef.current = initialTrack;
+          setRecordedTrack(initialTrack);
+        }
+
+        trackingActiveRef.current = true;
         setTrackingActive(true);
 
         try {
@@ -210,15 +409,30 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
     })();
 
     const unsub = subscribeBackgroundSamples((incoming) => {
-      setSample(incoming);
+      ingestSample(incoming);
+    });
+
+    // Re-sync any breadcrumbs persisted by the background task while the screen was locked
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && trackingActiveRef.current) {
+        void loadRecordedTrack().then((stored) => {
+          if (!stored || !trackingActiveRef.current) return;
+          const merged = mergeRecordedTracks(recordedTrackRef.current, stored);
+          if (merged && merged.points.length !== (recordedTrackRef.current?.points.length ?? 0)) {
+            recordedTrackRef.current = merged;
+            setRecordedTrack(merged);
+          }
+        });
+      }
     });
 
     return () => {
       mounted = false;
       unsub();
+      appStateSub.remove();
       stopForegroundWatcher();
     };
-  }, [attachForegroundWatcher, stopForegroundWatcher]);
+  }, [attachForegroundWatcher, ingestSample, stopForegroundWatcher]);
 
   useEffect(() => {
     if (!trackingActive) return;
@@ -254,8 +468,11 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
     turnaroundElevationM,
   ]);
 
-  const rawAltitudeM =
-    sample?.alt !== null && sample?.alt !== undefined ? Math.round(sample.alt) : null;
+  const rawAltitudeM = useMemo(() => {
+    if (filteredRawAltM !== null) return Math.round(filteredRawAltM);
+    const valid = extractValidRawAltitudeM(sample, TRACKING_PLATFORM);
+    return valid !== null ? Math.round(valid) : null;
+  }, [filteredRawAltM, sample]);
 
   const effectiveAltitudeM = useMemo(() => {
     if (rawAltitudeM === null) return null;
@@ -285,35 +502,72 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
     };
   }, [sample, trackedRoute]);
 
+  // Only trust nearestTrackEleM as a return-pacing fallback when genuinely ON the standard track
+  const onStandardTrack =
+    trackMatch.distanceOffRouteMeters !== null && trackMatch.distanceOffRouteMeters <= 120;
+  const pacingElevationM =
+    effectiveAltitudeM ?? (onStandardTrack ? trackMatch.nearestTrackEleM : null);
+
   useEffect(() => {
     if (!trackingActive || isReturning || !sample || !trackedRoute) return;
 
+    // Ignore low-accuracy fixes for automatic gate detection
+    if (sample.accuracy !== null && sample.accuracy > 50) return;
+
     const nearRoute =
       trackMatch.distanceOffRouteMeters === null || trackMatch.distanceOffRouteMeters <= 400;
-    if (!nearRoute) return;
 
-    const currentElev = effectiveAltitudeM ?? trackMatch.nearestTrackEleM;
+    // For mountain elevation routes, allow alternate routes on the same mountain (within 3.5 km),
+    // but ONLY evaluate using real filtered GPS elevation — never nearestTrackEleM!
+    const distFromTrailheadKm = haversineKm(
+      sample.lat,
+      sample.lon,
+      trackedRoute.trailhead.latitude,
+      trackedRoute.trailhead.longitude
+    );
+    const distFromSummitKm = trackedRoute.summit
+      ? haversineKm(
+          sample.lat,
+          sample.lon,
+          trackedRoute.summit.latitude,
+          trackedRoute.summit.longitude
+        )
+      : distFromTrailheadKm;
+    const onMountain = Math.min(distFromTrailheadKm, distFromSummitKm) <= 3.5;
 
     for (const gate of trackedRoute.gates) {
       if (autoGatesReached[gate.id] || manualGatesReached[gate.id]) continue;
 
-      let reached = false;
+      let meetsCondition = false;
+      let requiredStreak = ELEVATION_GATE_STREAK_REQUIRED;
+
       if (trackedRoute.trackingMode === 'distance') {
-        const targetDist = gate.targetDistanceKm ?? trackedRoute.totalDistanceKm;
-        if (gate.lat !== undefined && gate.lon !== undefined) {
-          const distToGateM = haversineKm(sample.lat, sample.lon, gate.lat, gate.lon) * 1000;
-          if (distToGateM <= 180) reached = true;
+        requiredStreak = DISTANCE_GATE_STREAK_REQUIRED;
+        if (nearRoute) {
+          const targetDist = gate.targetDistanceKm ?? trackedRoute.totalDistanceKm;
+          if (gate.lat !== undefined && gate.lon !== undefined) {
+            const distToGateM = haversineKm(sample.lat, sample.lon, gate.lat, gate.lon) * 1000;
+            if (distToGateM <= 180) meetsCondition = true;
+          }
+          if (trackMatch.distanceAlongTrackKm >= targetDist - 0.2) meetsCondition = true;
         }
-        if (trackMatch.distanceAlongTrackKm >= targetDist - 0.2) reached = true;
       } else if (trackedRoute.trackingMode === 'elevation') {
-        const bufferM = gate.isTurnaround ? 10 : 0;
-        if (currentElev !== null && currentElev >= gate.targetElevationMeters - bufferM) {
-          reached = true;
+        if (onMountain && effectiveAltitudeM !== null) {
+          const bufferM = gate.isTurnaround ? 10 : 0;
+          if (effectiveAltitudeM >= gate.targetElevationMeters - bufferM) {
+            meetsCondition = true;
+          }
         }
       }
 
-      if (reached) {
-        setAutoGatesReached((prev) => ({ ...prev, [gate.id]: new Date() }));
+      if (meetsCondition) {
+        const nextStreak = (gateStreakRef.current[gate.id] ?? 0) + 1;
+        gateStreakRef.current[gate.id] = nextStreak;
+        if (nextStreak >= requiredStreak) {
+          setAutoGatesReached((prev) => ({ ...prev, [gate.id]: new Date() }));
+        }
+      } else {
+        gateStreakRef.current[gate.id] = 0;
       }
     }
   }, [
@@ -342,9 +596,32 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
       }
 
       const startNow = new Date();
+      altitudeWindowRef.current = [];
+      gateStreakRef.current = {};
+      autoCalDoneRef.current = false;
+
+      const freshTrack: RecordedTrack = {
+        routeId: route.id,
+        routeName: route.name,
+        routeShortLabel: route.shortLabel,
+        category: route.category,
+        startedAtIso: startNow.toISOString(),
+        endedAtIso: null,
+        points: [],
+      };
+
+      trackedRouteRef.current = route;
+      trailStartedAtRef.current = startNow;
+      altitudeOffsetRef.current = DEFAULT_GEOID_OFFSET_M;
+      isCalibratedRef.current = false;
+      recordedTrackRef.current = freshTrack;
+      trackingActiveRef.current = true;
+
       setTrackedRouteId(route.id);
       setTrailStartedAt(startNow);
       setNowMs(startNow.getTime());
+      setFilteredRawAltM(null);
+      setSample(null);
       setAutoGatesReached({});
       setManualGatesReached({});
       setIsReturning(false);
@@ -352,49 +629,35 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
       setTurnaroundDistanceKm(null);
       setTurnaroundElevationM(null);
       setIsCalibrated(false);
-      setAltitudeOffset(TROMSO_DEFAULT_GEOID_OFFSET_M);
+      setAltitudeOffset(DEFAULT_GEOID_OFFSET_M);
+      setRecordedTrack(freshTrack);
       setTrackingActive(true);
+      void saveRecordedTrack(freshTrack);
 
-      // 1. Immediately start foreground watcher so GPS updates arrive with zero delay
+      // 1. Immediately start foreground watcher so fresh 3D GPS updates arrive with zero delay
       try {
         await attachForegroundWatcher();
       } catch (err) {
+        trackingActiveRef.current = false;
         setTrackingActive(false);
         setGpsError(err instanceof Error ? err.message : 'Unable to start GPS.');
         return;
       }
 
-      // 2. Read quick position & auto-zero if near parking
+      // 2. Request a FRESH high-accuracy fix (never use stale getLastKnownPositionAsync for altitude!)
       try {
-        const initial =
-          (Platform.OS !== 'web' ? await Location.getLastKnownPositionAsync() : null) ??
-          (await Location.getCurrentPositionAsync({
-            accuracy: Location.Accuracy.High,
-          }));
-        if (initial) {
-          const initialSample: TrackingSample = {
+        const initial = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.High,
+        });
+        if (initial && trackingActiveRef.current) {
+          ingestSample({
             lat: initial.coords.latitude,
             lon: initial.coords.longitude,
             alt: initial.coords.altitude,
             accuracy: initial.coords.accuracy,
+            altitudeAccuracy: initial.coords.altitudeAccuracy ?? null,
             timestamp: initial.timestamp ?? Date.now(),
-          };
-          setSample(initialSample);
-
-          if (initial.coords.altitude !== null) {
-            const distKm = haversineKm(
-              initial.coords.latitude,
-              initial.coords.longitude,
-              route.trailhead.latitude,
-              route.trailhead.longitude
-            );
-            if (distKm < 0.35) {
-              setAltitudeOffset(
-                route.trailhead.elevationMeters - Math.round(initial.coords.altitude)
-              );
-              setIsCalibrated(true);
-            }
-          }
+          });
         }
       } catch {}
 
@@ -416,7 +679,7 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
               distanceInterval: 6,
               foregroundService: {
                 notificationTitle: `Tracking ${route.shortLabel}`,
-                notificationBody: 'TO Guides is monitoring elevation and checkpoints.',
+                notificationBody: 'TO Guides is monitoring elevation and recording your GPX track.',
                 notificationColor: colors.accent,
               },
             });
@@ -427,7 +690,7 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [attachForegroundWatcher]
+    [attachForegroundWatcher, ingestSample]
   );
 
   const stopTracking = useCallback(async () => {
@@ -440,17 +703,42 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
         }
       } catch {}
     }
+
+    // Preserve the recorded activity track (merged with any background-captured points) so it can be exported as GPX
+    try {
+      const storedBgTrack = await loadRecordedTrack();
+      const merged = mergeRecordedTracks(recordedTrackRef.current, storedBgTrack);
+      if (merged && merged.points.length >= 2) {
+        const finalized: RecordedTrack = {
+          ...merged,
+          endedAtIso: new Date().toISOString(),
+        };
+        setLastCompletedTrack(finalized);
+        await saveLastCompletedTrack(finalized);
+      }
+    } catch {}
+
+    altitudeWindowRef.current = [];
+    gateStreakRef.current = {};
+    autoCalDoneRef.current = false;
+    trackingActiveRef.current = false;
+    trackedRouteRef.current = null;
+    trailStartedAtRef.current = null;
+    recordedTrackRef.current = null;
+
     setBackgroundServiceActive(false);
     setTrackingActive(false);
     setTrackedRouteId(null);
     setTrailStartedAt(null);
+    setFilteredRawAltM(null);
+    setRecordedTrack(null);
     setAutoGatesReached({});
     setManualGatesReached({});
     setIsReturning(false);
     setReturnStartedAt(null);
     setTurnaroundDistanceKm(null);
     setTurnaroundElevationM(null);
-    await clearTrackingSession();
+    await Promise.all([clearTrackingSession(), clearRecordedTrack()]);
   }, [stopForegroundWatcher]);
 
   const startReturnNow = useCallback(() => {
@@ -466,19 +754,12 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
         : null;
     setTurnaroundDistanceKm(capturedDist);
 
-    const curEle = effectiveAltitudeM ?? trackMatch.nearestTrackEleM;
     const capturedEle =
-      curEle !== null && curEle > trackedRoute.trailhead.elevationMeters + 15
-        ? Math.round(curEle)
+      pacingElevationM !== null && pacingElevationM > trackedRoute.trailhead.elevationMeters + 15
+        ? Math.round(pacingElevationM)
         : null;
     setTurnaroundElevationM(capturedEle);
-  }, [
-    trackingActive,
-    trackedRoute,
-    trackMatch.distanceAlongTrackKm,
-    trackMatch.nearestTrackEleM,
-    effectiveAltitudeM,
-  ]);
+  }, [trackingActive, trackedRoute, trackMatch.distanceAlongTrackKm, pacingElevationM]);
 
   const cancelReturnMode = useCallback(() => {
     setIsReturning(false);
@@ -488,13 +769,72 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const calibrateAtParking = useCallback(
-    (route: ActivityRoute) => {
-      if (rawAltitudeM === null) return;
-      setAltitudeOffset(route.trailhead.elevationMeters - rawAltitudeM);
+    (route: ActivityRoute): CalibrationCheckResult => {
+      const calibrationSample: TrackingSample | null =
+        sample && filteredRawAltM !== null ? { ...sample, alt: filteredRawAltM } : sample;
+
+      const result = evaluateTrailheadCalibration({
+        sample: calibrationSample,
+        trailheadLat: route.trailhead.latitude,
+        trailheadLon: route.trailhead.longitude,
+        trailheadElevationM: route.trailhead.elevationMeters,
+        routeShortLabel: route.shortLabel,
+        platform: TRACKING_PLATFORM,
+        mode: 'manual',
+        nowMs: Date.now(),
+      });
+
+      if (!result.ok || result.offsetM === undefined) {
+        return result;
+      }
+
+      const prevOffset = altitudeOffsetRef.current;
+      const delta = result.offsetM - prevOffset;
+      altitudeOffsetRef.current = result.offsetM;
+      isCalibratedRef.current = true;
+      autoCalDoneRef.current = true;
+      setAltitudeOffset(result.offsetM);
       setIsCalibrated(true);
+
+      if (recordedTrackRef.current && delta !== 0) {
+        const shifted: RecordedTrack = {
+          ...recordedTrackRef.current,
+          points: shiftRecordedTrackElevations(recordedTrackRef.current.points, delta),
+        };
+        recordedTrackRef.current = shifted;
+        setRecordedTrack(shifted);
+        void saveRecordedTrack(shifted);
+      }
+
+      return result;
     },
-    [rawAltitudeM]
+    [sample, filteredRawAltM]
   );
+
+  const resetAltitudeCalibration = useCallback(() => {
+    const prevOffset = altitudeOffsetRef.current;
+    const delta = DEFAULT_GEOID_OFFSET_M - prevOffset;
+    altitudeOffsetRef.current = DEFAULT_GEOID_OFFSET_M;
+    isCalibratedRef.current = false;
+    autoCalDoneRef.current = true; // Do not immediately re-auto-calibrate after manual reset
+    setAltitudeOffset(DEFAULT_GEOID_OFFSET_M);
+    setIsCalibrated(false);
+
+    if (recordedTrackRef.current && delta !== 0) {
+      const shifted: RecordedTrack = {
+        ...recordedTrackRef.current,
+        points: shiftRecordedTrackElevations(recordedTrackRef.current.points, delta),
+      };
+      recordedTrackRef.current = shifted;
+      setRecordedTrack(shifted);
+      void saveRecordedTrack(shifted);
+    }
+  }, []);
+
+  const clearLastCompletedTrack = useCallback(async () => {
+    setLastCompletedTrack(null);
+    await clearStoredLastCompletedTrack();
+  }, []);
 
   const toggleManualGate = useCallback((gateId: string) => {
     setManualGatesReached((prev) => {
@@ -512,6 +852,8 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
     if (!trackingActive || !trailStartedAt) return 0;
     return Math.max(0, Math.floor((nowMs - trailStartedAt.getTime()) / 1000));
   }, [trackingActive, trailStartedAt, nowMs]);
+
+  const recordedStats = useMemo(() => summarizeRecordedTrack(recordedTrack), [recordedTrack]);
 
   const progressPct = useMemo(() => {
     if (!trackingActive || !trackedRoute) return 0;
@@ -538,7 +880,7 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
       turnaroundDistanceKm,
       turnaroundElevationM,
       currentDistanceKm: trackMatch.distanceAlongTrackKm,
-      currentElevationM: effectiveAltitudeM ?? trackMatch.nearestTrackEleM,
+      currentElevationM: pacingElevationM,
     }).progressPct;
   }, [
     trackingActive,
@@ -547,8 +889,7 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
     turnaroundDistanceKm,
     turnaroundElevationM,
     trackMatch.distanceAlongTrackKm,
-    trackMatch.nearestTrackEleM,
-    effectiveAltitudeM,
+    pacingElevationM,
   ]);
 
   const getReturnEta = useCallback(
@@ -565,7 +906,7 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
         turnaroundDistanceKm,
         turnaroundElevationM,
         currentDistanceKm: trackMatch.distanceAlongTrackKm,
-        currentElevationM: effectiveAltitudeM ?? trackMatch.nearestTrackEleM,
+        currentElevationM: pacingElevationM,
         trailStartedAt,
         returnStartedAt,
         now,
@@ -580,8 +921,7 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
       turnaroundDistanceKm,
       turnaroundElevationM,
       trackMatch.distanceAlongTrackKm,
-      trackMatch.nearestTrackEleM,
-      effectiveAltitudeM,
+      pacingElevationM,
       trailStartedAt,
     ]
   );
@@ -683,6 +1023,7 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
     gpsError,
     rawAltitudeM,
     effectiveAltitudeM,
+    altitudeOffsetM: altitudeOffset,
     isCalibrated,
     accuracyMeters:
       sample?.accuracy !== null && sample?.accuracy !== undefined
@@ -698,6 +1039,9 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
     turnaroundDistanceKm,
     turnaroundElevationM,
     returnProgressPct,
+    recordedTrack,
+    recordedStats,
+    lastCompletedTrack,
     getReturnEta,
     evaluateGatesForRoute,
     startTracking,
@@ -705,6 +1049,8 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
     startReturnNow,
     cancelReturnMode,
     calibrateAtParking,
+    resetAltitudeCalibration,
+    clearLastCompletedTrack,
     toggleManualGate,
   };
 

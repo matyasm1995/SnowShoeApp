@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,7 +13,9 @@ import {
   Navigation,
   Play,
   RotateCcw,
+  Save,
   Square,
+  X,
 } from 'lucide-react-native';
 
 import { TrailProgressBar } from '../components/TrailProgressBar';
@@ -20,7 +23,8 @@ import { useActiveTour } from '../context/ActiveTourContext';
 import { useTracking } from '../context/TrackingContext';
 import { colors, sharedStyles, touchTarget } from '../theme';
 import { formatClock } from '../utils/format';
-import { exportRouteGpx } from '../utils/gpxExport';
+import { exportRecordedActivityGpx, exportRouteGpx } from '../utils/gpxExport';
+import { summarizeRecordedTrack } from '../utils/trackingMath';
 
 function formatElapsed(seconds: number): string {
   const hrs = Math.floor(seconds / 3600);
@@ -41,6 +45,7 @@ export function TrackingScreen() {
     gpsError,
     rawAltitudeM,
     effectiveAltitudeM,
+    altitudeOffsetM,
     isCalibrated,
     accuracyMeters,
     distanceAlongTrackKm,
@@ -51,6 +56,9 @@ export function TrackingScreen() {
     returnStartedAt,
     turnaroundDistanceKm,
     turnaroundElevationM,
+    recordedTrack,
+    recordedStats,
+    lastCompletedTrack,
     getReturnEta,
     evaluateGatesForRoute,
     startTracking,
@@ -58,6 +66,8 @@ export function TrackingScreen() {
     startReturnNow,
     cancelReturnMode,
     calibrateAtParking,
+    resetAltitudeCalibration,
+    clearLastCompletedTrack,
     toggleManualGate,
   } = useTracking();
 
@@ -70,6 +80,11 @@ export function TrackingScreen() {
 
   const activeForThisRoute = trackingActive && trackedRoute?.id === activeRoute.id;
   const returningForThisRoute = activeForThisRoute && isReturning;
+  const isAlternateRoute =
+    activeForThisRoute &&
+    distanceOffRouteMeters !== null &&
+    distanceOffRouteMeters > 150;
+
   const { gates, isProjectedStart } = evaluateGatesForRoute(
     activeRoute,
     activeAssignment?.startMinutes ?? null,
@@ -79,6 +94,24 @@ export function TrackingScreen() {
     ? getReturnEta(activeRoute, activeAssignment?.endMinutes ?? null, now)
     : null;
   const destinationLabel = activeRoute.driveMinutesEachWay === 0 ? 'Shop' : 'Car';
+
+  const lastCompletedStats = useMemo(
+    () => summarizeRecordedTrack(lastCompletedTrack),
+    [lastCompletedTrack]
+  );
+
+  const handleCalibratePress = () => {
+    const result = calibrateAtParking(activeRoute);
+    if (!result.ok) {
+      Alert.alert('Cannot Zero Altitude Here', result.reason ?? 'Wait for a better 3D GPS lock.');
+      return;
+    }
+    const sign = (result.offsetM ?? 0) >= 0 ? '+' : '';
+    Alert.alert(
+      'Altitude Calibrated',
+      `Zeroed to ${activeRoute.trailhead.elevationMeters} m (offset ${sign}${result.offsetM} m).`
+    );
+  };
 
   return (
     <ScrollView style={sharedStyles.screen} contentContainerStyle={sharedStyles.content}>
@@ -129,11 +162,18 @@ export function TrackingScreen() {
       ) : (
         <View style={styles.controlsRow}>
           <Pressable
-            onPress={() => calibrateAtParking(activeRoute)}
+            onPress={handleCalibratePress}
+            onLongPress={() => {
+              if (isCalibrated) {
+                resetAltitudeCalibration();
+                Alert.alert('Calibration Reset', 'Switched back to standard Tromsø geoid estimate.');
+              }
+            }}
             disabled={rawAltitudeM === null}
             style={({ pressed }) => [
               touchTarget,
               styles.btnCalibrate,
+              rawAltitudeM === null && styles.btnDisabled,
               pressed && styles.pressed,
             ]}
           >
@@ -152,6 +192,52 @@ export function TrackingScreen() {
           </Pressable>
         </View>
       )}
+
+      {/* Last Recorded Activity GPX Card (persists after Stop Tracking) */}
+      {!trackingActive && lastCompletedTrack && lastCompletedTrack.points.length >= 2 ? (
+        <View style={styles.recordedCard}>
+          <View style={styles.recordedCardTop}>
+            <View style={styles.recordedCardCopy}>
+              <Text style={styles.recordedCardTitle}>
+                RECORDED ACTIVITY · {lastCompletedTrack.routeShortLabel.toUpperCase()}
+              </Text>
+              <Text style={styles.recordedCardSub}>
+                {lastCompletedStats.distanceKm.toFixed(1)} km
+                {lastCompletedStats.maxEleM !== null
+                  ? ` · Max ${lastCompletedStats.maxEleM} m`
+                  : ''}
+                {lastCompletedStats.elevationGainM > 0
+                  ? ` · +${lastCompletedStats.elevationGainM} m`
+                  : ''}
+                {` · ${formatElapsed(lastCompletedStats.durationSeconds)}`}
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss last recorded activity"
+              onPress={() => void clearLastCompletedTrack()}
+              style={({ pressed }) => [styles.dismissRecordedBtn, pressed && styles.pressed]}
+            >
+              <X color={colors.textSecondary} size={16} />
+            </Pressable>
+          </View>
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => void exportRecordedActivityGpx(lastCompletedTrack)}
+            style={({ pressed }) => [
+              touchTarget,
+              styles.btnExportRecorded,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Save color={colors.background} size={18} />
+            <Text style={styles.btnExportRecordedText}>
+              Save GPX (Strava / Norgeskart)
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       {/* Early-Turnaround Return Mode Button or Active Return Card */}
       {activeForThisRoute && !returningForThisRoute ? (
@@ -250,21 +336,45 @@ export function TrackingScreen() {
       {/* Live Telemetry */}
       {activeForThisRoute ? (
         <View style={styles.statsRow}>
-          <View style={styles.statBox}>
+          <Pressable
+            onPress={() => {
+              if (isCalibrated) {
+                Alert.alert(
+                  'Altitude Calibration',
+                  `Currently calibrated (offset ${altitudeOffsetM >= 0 ? '+' : ''}${altitudeOffsetM} m). Reset to standard Tromsø geoid estimate?`,
+                  [
+                    { text: 'Keep', style: 'cancel' },
+                    { text: 'Reset to Geoid', onPress: resetAltitudeCalibration },
+                  ]
+                );
+              }
+            }}
+            style={styles.statBox}
+          >
             <Text style={styles.statLabel}>ALTITUDE</Text>
             <Text style={styles.statVal}>
               {effectiveAltitudeM !== null ? `${effectiveAltitudeM} m` : '—'}
             </Text>
             <Text style={styles.statSub}>
-              {isCalibrated ? 'Calibrated' : 'Geoid est.'}
+              {effectiveAltitudeM === null
+                ? 'Acquiring 3D'
+                : isCalibrated
+                  ? 'Calibrated'
+                  : 'Geoid est.'}
             </Text>
-          </View>
+          </Pressable>
 
           <View style={styles.statBox}>
-            <Text style={styles.statLabel}>PROGRESS</Text>
-            <Text style={styles.statVal}>{distanceAlongTrackKm.toFixed(1)} km</Text>
+            <Text style={styles.statLabel}>{isAlternateRoute ? 'WALKED' : 'PROGRESS'}</Text>
+            <Text style={styles.statVal}>
+              {isAlternateRoute
+                ? `${recordedStats.distanceKm.toFixed(1)} km`
+                : `${distanceAlongTrackKm.toFixed(1)} km`}
+            </Text>
             <Text style={styles.statSub}>
-              of {activeRoute.totalDistanceKm.toFixed(1)} km
+              {isAlternateRoute
+                ? 'Alt. route'
+                : `of ${activeRoute.totalDistanceKm.toFixed(1)} km`}
             </Text>
           </View>
 
@@ -278,16 +388,37 @@ export function TrackingScreen() {
         </View>
       ) : null}
 
-      {activeForThisRoute && distanceOffRouteMeters !== null ? (
+      {activeForThisRoute ? (
         <Text style={styles.offRouteText}>
-          Track offset: {distanceOffRouteMeters} m
-          {accuracyMeters !== null ? ` · GPS ±${accuracyMeters} m` : ''}
+          {[
+            recordedStats.pointCount >= 2 ? `Walked ${recordedStats.distanceKm.toFixed(1)} km` : null,
+            recordedStats.elevationGainM > 0 ? `+${recordedStats.elevationGainM} m` : null,
+            distanceOffRouteMeters !== null ? `Track offset ${distanceOffRouteMeters} m` : null,
+            accuracyMeters !== null ? `GPS ±${accuracyMeters} m` : null,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
         </Text>
       ) : null}
 
       {gpsError ? <Text style={styles.errorText}>{gpsError}</Text> : null}
 
-      {/* Compact GPX Track Download */}
+      {/* Live Recorded Activity GPX Export */}
+      {activeForThisRoute && recordedTrack && recordedTrack.points.length >= 2 ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => void exportRecordedActivityGpx(recordedTrack)}
+          style={({ pressed }) => [styles.gpxRecordedBtn, pressed && styles.pressed]}
+        >
+          <Save color={colors.accentSoft} size={15} />
+          <Text style={styles.gpxRecordedText}>
+            Save Recorded Activity GPX ({recordedStats.distanceKm.toFixed(1)} km ·{' '}
+            {recordedStats.pointCount} pts)
+          </Text>
+        </Pressable>
+      ) : null}
+
+      {/* Compact Reference GPX Track Download */}
       {activeRoute.track.length > 0 ? (
         <Pressable
           accessibilityRole="button"
@@ -296,7 +427,7 @@ export function TrackingScreen() {
         >
           <Download color={colors.textSecondary} size={14} />
           <Text style={styles.gpxCompactText}>
-            Download GPX track ({activeRoute.shortLabel})
+            Download reference GPX track ({activeRoute.shortLabel})
           </Text>
         </Pressable>
       ) : null}
@@ -417,6 +548,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     paddingHorizontal: 12,
   },
+  btnDisabled: { opacity: 0.45 },
   btnCalibrateTitle: { color: colors.accentSoft, fontSize: 14, fontWeight: '800' },
   btnCalibrateSub: { color: colors.text, fontSize: 11, fontWeight: '700' },
   btnDanger: {
@@ -430,6 +562,46 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   btnDangerText: { color: colors.text, fontSize: 15, fontWeight: '800' },
+  recordedCard: {
+    backgroundColor: colors.surface,
+    borderColor: colors.accent,
+    borderWidth: 1.5,
+    borderRadius: 16,
+    padding: 14,
+    gap: 10,
+  },
+  recordedCardTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  recordedCardCopy: { flex: 1, gap: 3 },
+  recordedCardTitle: {
+    color: colors.accentSoft,
+    fontSize: 11,
+    fontWeight: '900',
+    letterSpacing: 0.5,
+  },
+  recordedCardSub: { color: colors.text, fontSize: 13, fontWeight: '700' },
+  dismissRecordedBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+    backgroundColor: '#18181B',
+    borderColor: colors.border,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  btnExportRecorded: {
+    flexDirection: 'row',
+    gap: 8,
+    backgroundColor: colors.accent,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+  },
+  btnExportRecordedText: { color: colors.background, fontSize: 14, fontWeight: '800' },
   btnStartReturn: {
     flexDirection: 'row',
     gap: 12,
@@ -529,6 +701,19 @@ const styles = StyleSheet.create({
   statSub: { color: colors.textSecondary, fontSize: 11 },
   offRouteText: { color: colors.textSecondary, fontSize: 12, textAlign: 'center' },
   errorText: { color: colors.danger, fontSize: 14, fontWeight: '700' },
+  gpxRecordedBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: colors.accentDarkBg,
+    borderColor: colors.accent,
+    borderWidth: 1.5,
+  },
+  gpxRecordedText: { color: colors.accentSoft, fontSize: 13, fontWeight: '800' },
   gpxCompactBtn: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -3,18 +3,24 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';
 
+import {
+  buildNextTrackPoints,
+  getDefaultGeoidOffsetM,
+  sanitizePersistedAltitudeOffset,
+  type RecordedTrack,
+  type RecordedTrackPoint,
+  type TrackingPlatform,
+  type TrackingSample,
+} from '../utils/trackingMath';
+
+export type { RecordedTrack, RecordedTrackPoint, TrackingSample };
+
 export const BACKGROUND_LOCATION_TASK = 'arctic-guide-background-tracking';
 
 const STORAGE_KEY_SESSION = 'tracking:session_v1';
 const STORAGE_KEY_LAST_SAMPLE = 'tracking:last_sample_v1';
-
-export interface TrackingSample {
-  lat: number;
-  lon: number;
-  alt: number | null;
-  accuracy: number | null;
-  timestamp: number;
-}
+const STORAGE_KEY_RECORDED_TRACK = 'tracking:recorded_track_v1';
+const STORAGE_KEY_LAST_COMPLETED_TRACK = 'tracking:last_completed_track_v1';
 
 export interface PersistedTrackingSession {
   routeId: string;
@@ -39,12 +45,19 @@ export function subscribeBackgroundSamples(listener: SampleListener): () => void
   };
 }
 
+function getPlatform(): TrackingPlatform {
+  if (Platform.OS === 'ios') return 'ios';
+  if (Platform.OS === 'android') return 'android';
+  return 'web';
+}
+
 function toSample(loc: Location.LocationObject): TrackingSample {
   return {
     lat: loc.coords.latitude,
     lon: loc.coords.longitude,
     alt: loc.coords.altitude,
     accuracy: loc.coords.accuracy,
+    altitudeAccuracy: loc.coords.altitudeAccuracy ?? null,
     timestamp: loc.timestamp ?? Date.now(),
   };
 }
@@ -57,19 +70,56 @@ if (Platform.OS !== 'web' && !TaskManager.isTaskDefined(BACKGROUND_LOCATION_TASK
     const locs = payload.locations;
     if (!Array.isArray(locs) || locs.length === 0) return;
 
-    const latest = locs[locs.length - 1];
+    const samples = locs
+      .map(toSample)
+      .sort((a, b) => a.timestamp - b.timestamp);
+    const latest = samples[samples.length - 1];
     if (!latest) return;
 
-    const sample = toSample(latest);
     try {
-      await AsyncStorage.setItem(STORAGE_KEY_LAST_SAMPLE, JSON.stringify(sample));
+      await AsyncStorage.setItem(STORAGE_KEY_LAST_SAMPLE, JSON.stringify(latest));
     } catch {}
 
-    listeners.forEach((fn) => {
-      try {
-        fn(sample);
-      } catch {}
-    });
+    // Persist all batched background breadcrumbs so the recorded GPX track stays complete even when screen is locked
+    try {
+      const [sessionRaw, trackRaw] = await Promise.all([
+        AsyncStorage.getItem(STORAGE_KEY_SESSION),
+        AsyncStorage.getItem(STORAGE_KEY_RECORDED_TRACK),
+      ]);
+      if (trackRaw) {
+        const track = JSON.parse(trackRaw) as RecordedTrack;
+        const platform = getPlatform();
+        let altitudeOffset = getDefaultGeoidOffsetM(platform);
+        if (sessionRaw) {
+          const session = JSON.parse(sessionRaw) as PersistedTrackingSession;
+          altitudeOffset = sanitizePersistedAltitudeOffset(
+            session.altitudeOffset,
+            session.isCalibrated,
+            platform
+          ).altitudeOffset;
+        }
+
+        let points = Array.isArray(track.points) ? track.points : [];
+        const prevLen = points.length;
+        for (const s of samples) {
+          points = buildNextTrackPoints(points, s, altitudeOffset, platform);
+        }
+        if (points.length !== prevLen) {
+          await AsyncStorage.setItem(
+            STORAGE_KEY_RECORDED_TRACK,
+            JSON.stringify({ ...track, points })
+          );
+        }
+      }
+    } catch {}
+
+    for (const sample of samples) {
+      listeners.forEach((fn) => {
+        try {
+          fn(sample);
+        } catch {}
+      });
+    }
   });
 }
 
@@ -103,4 +153,52 @@ export async function loadLastTrackingSample(): Promise<TrackingSample | null> {
   } catch {
     return null;
   }
+}
+
+export async function saveRecordedTrack(track: RecordedTrack): Promise<void> {
+  try {
+    await AsyncStorage.setItem(STORAGE_KEY_RECORDED_TRACK, JSON.stringify(track));
+  } catch {}
+}
+
+export async function loadRecordedTrack(): Promise<RecordedTrack | null> {
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_KEY_RECORDED_TRACK);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as RecordedTrack;
+    if (!parsed || !Array.isArray(parsed.points)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearRecordedTrack(): Promise<void> {
+  try {
+    await AsyncStorage.removeItem(STORAGE_KEY_RECORDED_TRACK);
+  } catch {}
+}
+
+export async function saveLastCompletedTrack(track: RecordedTrack): Promise<void> {
+  try {
+    await AsyncStorage.setItem(STORAGE_KEY_LAST_COMPLETED_TRACK, JSON.stringify(track));
+  } catch {}
+}
+
+export async function loadLastCompletedTrack(): Promise<RecordedTrack | null> {
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_KEY_LAST_COMPLETED_TRACK);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as RecordedTrack;
+    if (!parsed || !Array.isArray(parsed.points)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearLastCompletedTrack(): Promise<void> {
+  try {
+    await AsyncStorage.removeItem(STORAGE_KEY_LAST_COMPLETED_TRACK);
+  } catch {}
 }
