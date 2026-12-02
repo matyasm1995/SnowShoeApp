@@ -3006,8 +3006,113 @@ function v2SummarizeMetSeriesForDate(series, dateIso) {
   return summarizeItems(series.slice(0, 3));
 }
 
+function v2BlendWeatherSummaries(a, b) {
+  if (!a && !b) return null;
+  if (!a) return b;
+  if (!b) return a;
+  function avgNum(x, y) {
+    if (typeof x === "number" && typeof y === "number") return Math.round(((x + y) / 2) * 10) / 10;
+    return typeof x === "number" ? x : (typeof y === "number" ? y : null);
+  }
+  return {
+    minTempC: avgNum(a.minTempC, b.minTempC),
+    maxTempC: avgNum(a.maxTempC, b.maxTempC),
+    morningTempC: avgNum(a.morningTempC, b.morningTempC),
+    afternoonTempC: avgNum(a.afternoonTempC, b.afternoonTempC),
+    maxWindMs: avgNum(a.maxWindMs, b.maxWindMs),
+    maxGustMs: avgNum(a.maxGustMs, b.maxGustMs),
+    totalPrecipMm: avgNum(a.totalPrecipMm, b.totalPrecipMm),
+    sky: a.sky || b.sky || "mixed skies",
+    avgCloudPct: avgNum(a.avgCloudPct, b.avgCloudPct)
+  };
+}
+
+function v2IsMountainTour(t) {
+  var cat = String((t && t.category) || "").toLowerCase();
+  return cat === "hill hike" || cat === "hill_hike";
+}
+
+function v2IsCoffeeTour(t) {
+  var cat = String((t && t.category) || "").toLowerCase();
+  return cat === "coffee trip" || cat === "coffee_snowshoe";
+}
+
+function v2SelectBriefingWeather(guideState, env) {
+  var tours = (guideState && guideState.tours) || [];
+  var mountainTour = null;
+  var coffeeTour = null;
+  for (var i = 0; i < tours.length; i++) {
+    if (!mountainTour && v2IsMountainTour(tours[i])) mountainTour = tours[i];
+    if (!coffeeTour && v2IsCoffeeTour(tours[i])) coffeeTour = tours[i];
+  }
+
+  if (mountainTour) {
+    var blob = (
+      String(mountainTour.tourName || "") + " " +
+      String(mountainTour.cellNote || "") + " " +
+      (mountainTour.comments || []).join(" ")
+    ).toLowerCase();
+
+    if (blob.indexOf("rundfjell") !== -1 && env.rundfjellet) {
+      return {
+        isMountain: true,
+        weatherArea: "Rundfjellet summit (472m)",
+        wx: env.rundfjellet,
+        summitBreakdown: null
+      };
+    }
+    if (blob.indexOf("tverrfjell") !== -1 && env.tverrfjellet) {
+      return {
+        isMountain: true,
+        weatherArea: "Tverrfjellet summit (524m)",
+        wx: env.tverrfjellet,
+        summitBreakdown: null
+      };
+    }
+    var summitWx = env.kvaloya || env.tverrfjellet || env.rundfjellet || env.tromso;
+    var breakdown = (env.tverrfjellet && env.rundfjellet)
+      ? {
+          tverrfjellet524m: {
+            tempRangeC: Math.round(env.tverrfjellet.minTempC) + " to " + Math.round(env.tverrfjellet.maxTempC),
+            maxWindMs: env.tverrfjellet.maxWindMs,
+            maxGustMs: env.tverrfjellet.maxGustMs,
+            sky: env.tverrfjellet.sky
+          },
+          rundfjellet472m: {
+            tempRangeC: Math.round(env.rundfjellet.minTempC) + " to " + Math.round(env.rundfjellet.maxTempC),
+            maxWindMs: env.rundfjellet.maxWindMs,
+            maxGustMs: env.rundfjellet.maxGustMs,
+            sky: env.rundfjellet.sky
+          }
+        }
+      : null;
+    return {
+      isMountain: true,
+      weatherArea: "Kvaløya summits (Tverrfjellet 524m / Rundfjellet 472m)",
+      wx: summitWx,
+      summitBreakdown: breakdown
+    };
+  }
+
+  if (coffeeTour && env.malangen) {
+    return {
+      isMountain: false,
+      weatherArea: "Malangen (Coffee Trip)",
+      wx: env.malangen,
+      summitBreakdown: null
+    };
+  }
+
+  return {
+    isMountain: false,
+    weatherArea: "Tromsøya",
+    wx: env.tromso || env.kvaloya,
+    summitBreakdown: null
+  };
+}
+
 function v2FetchBriefingEnvironment(dateIso) {
-  var cacheKey = "briefing_env_v3_" + dateIso;
+  var cacheKey = "briefing_env_v4_" + dateIso;
   var cache = CacheService.getScriptCache();
   try {
     var cached = cache.get(cacheKey);
@@ -3016,19 +3121,36 @@ function v2FetchBriefingEnvironment(dateIso) {
 
   var reqs = [
     {
-      url: "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=69.6497&lon=18.9577",
+      // Charlottenlund / Tromsøya trailhead (100m)
+      url: "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=69.6640&lon=18.9400&altitude=100",
       method: "get",
       headers: { "User-Agent": MET_BRIEFING_UA },
       muteHttpExceptions: true
     },
     {
-      url: "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=69.6650&lon=18.4970",
+      // Tverrfjellet summit (524m)
+      url: "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=69.6501&lon=18.4292&altitude=524",
       method: "get",
       headers: { "User-Agent": MET_BRIEFING_UA },
       muteHttpExceptions: true
     },
     {
-      url: "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=69.6910&lon=18.9020",
+      // Rundfjellet summit (472m)
+      url: "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=69.6486&lon=18.6789&altitude=472",
+      method: "get",
+      headers: { "User-Agent": MET_BRIEFING_UA },
+      muteHttpExceptions: true
+    },
+    {
+      // Malangen / Coffee Trip (35m)
+      url: "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=69.5261&lon=18.8527&altitude=35",
+      method: "get",
+      headers: { "User-Agent": MET_BRIEFING_UA },
+      muteHttpExceptions: true
+    },
+    {
+      // Sandnessundbrua bridge (41m)
+      url: "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=69.6910&lon=18.9025&altitude=41",
       method: "get",
       headers: { "User-Agent": MET_BRIEFING_UA },
       muteHttpExceptions: true
@@ -3045,7 +3167,9 @@ function v2FetchBriefingEnvironment(dateIso) {
   ];
 
   var tromso = null;
-  var kvaloya = null;
+  var tverrfjellet = null;
+  var rundfjellet = null;
+  var malangen = null;
   var bridge = null;
   var avalancheLevel = null;
 
@@ -3061,12 +3185,14 @@ function v2FetchBriefingEnvironment(dateIso) {
       }
     }
     tromso = parseMet(responses[0]);
-    kvaloya = parseMet(responses[1]);
-    bridge = parseMet(responses[2]);
+    tverrfjellet = parseMet(responses[1]);
+    rundfjellet = parseMet(responses[2]);
+    malangen = parseMet(responses[3]);
+    bridge = parseMet(responses[4]);
 
-    if (responses[3] && responses[3].getResponseCode() === 200) {
+    if (responses[5] && responses[5].getResponseCode() === 200) {
       try {
-        var arr = JSON.parse(responses[3].getContentText("UTF-8"));
+        var arr = JSON.parse(responses[5].getContentText("UTF-8"));
         if (Array.isArray(arr) && arr.length > 0 && arr[0] && arr[0].DangerLevel) {
           var lvl = parseInt(arr[0].DangerLevel, 10);
           if (isFinite(lvl) && lvl > 0) avalancheLevel = lvl;
@@ -3075,8 +3201,13 @@ function v2FetchBriefingEnvironment(dateIso) {
     }
   } catch (fetchAllErr) {}
 
+  var kvaloya = v2BlendWeatherSummaries(tverrfjellet, rundfjellet);
+
   var env = {
     tromso: tromso,
+    tverrfjellet: tverrfjellet,
+    rundfjellet: rundfjellet,
+    malangen: malangen,
     kvaloya: kvaloya,
     bridgePeakGustMs: bridge ? bridge.maxGustMs : null,
     avalancheDangerLevel: avalancheLevel
@@ -3090,8 +3221,9 @@ function v2FetchBriefingEnvironment(dateIso) {
 
 function v2BuildBriefingHighlights(guideState, env) {
   var tags = [];
-  var isMountain = guideState.tours.some(function(t) { return t.category === "hill_hike"; });
-  var wx = (isMountain && env.kvaloya) ? env.kvaloya : (env.tromso || env.kvaloya);
+  var selected = v2SelectBriefingWeather(guideState, env);
+  var isMountain = selected.isMountain;
+  var wx = selected.wx;
 
   if (wx) {
     var effWind = Math.max(wx.maxWindMs || 0, (wx.maxGustMs || 0) * 0.75);
@@ -3127,8 +3259,9 @@ function v2FormatDriverAction(driverDir) {
 
 function v2ComposeSmartRulesMorningBriefing(guideState, env, dateIso, subscriber) {
   var sentences = [];
-  var isMountain = guideState.tours.some(function(t) { return t.category === "hill_hike"; });
-  var wx = (isMountain && env.kvaloya) ? env.kvaloya : (env.tromso || env.kvaloya);
+  var selected = v2SelectBriefingWeather(guideState, env);
+  var isMountain = selected.isMountain;
+  var wx = selected.wx;
 
   var guidedTours = guideState.tours.filter(function(t) { return !t.isDriverOnly; });
   var driverTours = guideState.tours.filter(function(t) { return t.isDriverOnly; });
@@ -3178,7 +3311,7 @@ function v2ComposeSmartRulesMorningBriefing(guideState, env, dateIso, subscriber
       prep.push("waterproof shell");
     }
     var prepStr = prep.length > 0 ? " — pack " + prep.join(" and ") : "";
-    sentences.push("Weather looks " + skyPart + tempPart + " with " + windPart + prepStr + ".");
+    sentences.push("On " + selected.weatherArea + ": " + skyPart + tempPart + " with " + windPart + prepStr + ".");
   }
 
   if (isMountain && env.bridgePeakGustMs && env.bridgePeakGustMs >= 18) {
@@ -3230,8 +3363,8 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
   var apiKey = String(PropertiesService.getScriptProperties().getProperty(GEMINI_API_KEY_PROP) || "").trim();
   if (!apiKey) return null;
 
-  var isMountain = guideState.tours.some(function(t) { return t.category === "hill_hike"; });
-  var wx = (isMountain && env.kvaloya) ? env.kvaloya : (env.tromso || env.kvaloya);
+  var selected = v2SelectBriefingWeather(guideState, env);
+  var wx = selected.wx;
 
   var tripFacts = guideState.tours.map(function(t) {
     var item = {
@@ -3254,33 +3387,38 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
     return item;
   });
 
-  var contextJson = JSON.stringify({
+  var contextObj = {
     guideFirstName: String(subscriber.fullName || subscriber.initials || "Guide").split(" ")[0],
     date: dateIso,
     duty: guideState.duty,
     tours: tripFacts,
     guideNotesColumnL: guideState.guideNotesColL || "",
-    weatherArea: isMountain ? "Kvaløya mountains" : "Tromsøya",
+    weatherArea: selected.weatherArea,
     weather: wx,
     kvaloyaBridgePeakGustMs: env.bridgePeakGustMs,
     avalancheDangerLevel: env.avalancheDangerLevel
-  });
+  };
+  if (selected.summitBreakdown) {
+    contextObj.summitBreakdown = selected.summitBreakdown;
+  }
+  var contextJson = JSON.stringify(contextObj);
 
   var prompt =
     "You are an upbeat, experienced Tromsø Outdoor lead guide texting a colleague their morning briefing over coffee.\n" +
     "Write a lively, genuinely useful 3–4 sentence message (max 380 characters, plain text, NO markdown, NO bullet points) using ONLY the facts in this JSON:\n" +
     contextJson + "\n\n" +
     "Style & accuracy rules:\n" +
-    "- Sound warm, sharp, and human — never robotic or list-like. NEVER mention the date string, NEVER say 'on tour duty', NEVER read raw field names like 'minTempC' or '0 mm'.\n" +
+    "- Sound warm, sharp, and human — never robotic or list-like. NEVER mention the date string, NEVER say 'on tour duty', NEVER read raw field names or raw millimeter decimals like '7.5 mm' (say 'steady rain', 'light snow showers', 'sleet', etc.).\n" +
+    "- ALWAYS refer to the exact forecast location from weatherArea (e.g. 'Kvaløya summits' / 'Tverrfjellet & Rundfjellet', 'Malangen', or 'Tromsøya'). NEVER say 'Tromsøya' when weatherArea is Kvaløya or Malangen! If summitBreakdown is present and one summit is noticeably calmer/warmer than the other, you may briefly note that.\n" +
     "- CRITICAL: Clearly separate guided tours (role='guide') from driver-only duties (role='driver_only')! When role='driver_only', explicitly state they are ONLY driving (including direction like 'driving down' or 'driving up' from drivingTask) so it never sounds like they are guiding that trip.\n" +
-    "- Keep start times, guest counts, and vehicles exact. Skip vehicle if 'unspecified' and skip guest count if 0.\n" +
-    "- Give a vivid, useful weather picture: mention sky/clouds or snow/rain (from weather.sky), morning-to-afternoon temperature trend if it shifts across 0°C or noticeably changes (using morningTempC & afternoonTempC, rounded to whole °C), wind/gust feel, and what that means for snow/tracks/visibility.\n" +
-    "- Do NOT give guide clothing or layering advice in normal winter weather. ONLY mention clothing/gear if there is rain/wet weather (precip > 0.5 mm above 0°C -> waterproof shell) or extra cold (<= -10°C or harsh wind chill -> goggles & extra warm gloves/layers).\n" +
+    "- Keep start times, guest counts, and vehicles exact (e.g. 'Caravelle 3/4'). Skip vehicle if 'unspecified' and skip guest count if 0.\n" +
+    "- Give a vivid, useful weather picture: mention sky/clouds or snow/sleet/rain (from weather.sky), morning-to-afternoon temperature trend if it shifts noticeably (using morningTempC & afternoonTempC, rounded to whole °C), wind/gust feel, and what that means for snow/tracks/visibility.\n" +
+    "- Do NOT give guide clothing or layering advice in normal winter weather. ONLY mention clothing/gear if there is rain/sleet/wet weather (precip > 0.5 mm above 0°C -> waterproof shell) or extra cold (<= -10°C or harsh wind chill -> goggles & extra warm gloves/layers).\n" +
     "- Mention Kvaløya bridge gusts ONLY if >= 18 m/s on a mountain trip, and avalanche danger ONLY if >= 3.\n" +
     "- Weave in any useful cellComments, cellNote, or guideNotesColumnL naturally.\n\n" +
     "Good examples:\n" +
     "- 'Morning Michal! Busy ski day ahead: you are guiding the 09:00 trip (8 pax) and 13:30 afternoon (5 pax), plus just driving down for the 14:15 HG ski and snowshoe trips (2 pax each). Tromsøya starts crisp at -3°C under partly cloudy skies before warming near +2°C with light winds, so expect firmer morning tracks softening up later. Heads up: new guides training AM!'\n" +
-    "- 'Morning Heli! You are leading the 09:30 Hill Hike on Kvaløya with 6 guests (Caravelle #3). Overcast skies around -12°C with brisk gusts up to 11 m/s — pack goggles and extra warm gloves, and expect wind-packed snow up high. Note on cell: 2 vegetarian guests.'";
+    "- 'Morning Heli! You are guiding the 09:30 Hill Hike with 2 guests in Caravelle 3/4. Up on the Kvaløya summits (Tverrfjellet & Rundfjellet) expect sleet/wet snow around 0°C with 5–7 m/s winds — Rundfjellet looks slightly calmer, and definitely pack a waterproof shell today.'";
 
   var modelsToTry = GEMINI_MODELS.slice();
   var triedAutoDiscover = false;
