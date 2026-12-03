@@ -736,7 +736,10 @@ function matchRegularTourTitle(headerTitle: string): string | null {
     return 'Easy snowshoe trip';
   }
   if (lower.includes('w 101') || lower.includes('ski trip')) {
-    if (/13[:.]30|14[:.]00|afternoon/.test(lower)) {
+    if (lower.includes('extra')) {
+      return 'Ski trip extra';
+    }
+    if (/1[3-9][:.]\d\d|afternoon/.test(lower)) {
       return 'Ski trip afternoon';
     }
     return 'Ski trip morning';
@@ -1859,6 +1862,8 @@ export function parseCompanyDayOperations(
         const inlinePax = /(\d+)\s*pax\b/i.exec(cellText);
         if (inlinePax && inlinePax[1]) {
           guestCount = parseIntOrZero(inlinePax[1]);
+        } else if (/^\d+$/.test(cellText)) {
+          guestCount = parseIntOrZero(cellText);
         }
       }
     }

@@ -851,7 +851,8 @@ function pushMatchRegularTitle(headerTitle) {
   if (lower.indexOf("w 104") !== -1 || lower.indexOf("hill hike") !== -1) return "Hill hike";
   if (lower.indexOf("w 103") !== -1 || (lower.indexOf("snowshoe") !== -1 && /10[:.]00/.test(lower))) return "Easy snowshoe trip";
   if (lower.indexOf("w 101") !== -1 || lower.indexOf("ski trip") !== -1) {
-    if (/13[:.]30|14[:.]00|afternoon/.test(lower)) return "Ski trip afternoon";
+    if (lower.indexOf("extra") !== -1) return "Ski trip extra";
+    if (/1[3-9][:.]\d\d|afternoon/.test(lower)) return "Ski trip afternoon";
     return "Ski trip morning";
   }
   return null;

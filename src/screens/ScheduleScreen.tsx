@@ -876,7 +876,7 @@ export function ScheduleScreen() {
                       ))
                     ) : ct.drivers.length === 0 ? (
                       <Text style={styles.allGuidesFallback} numberOfLines={1}>
-                        {ct.rawText || 'Unassigned'}
+                        {ct.rawText && !/^\d+$/.test(ct.rawText.trim()) ? ct.rawText : 'Unassigned'}
                       </Text>
                     ) : (
                       <Text style={styles.allGuidesFallback}>TBD</Text>
