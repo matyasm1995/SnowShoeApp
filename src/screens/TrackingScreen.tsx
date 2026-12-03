@@ -1,6 +1,8 @@
+import { useIsFocused } from '@react-navigation/native';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
+  AppState,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -37,6 +39,7 @@ function formatElapsed(seconds: number): string {
 }
 
 export function TrackingScreen() {
+  const isFocused = useIsFocused();
   const { activeAssignment, activeRoute } = useActiveTour();
   const {
     trackingActive,
@@ -72,11 +75,23 @@ export function TrackingScreen() {
   } = useTracking();
 
   const [now, setNow] = useState(() => new Date());
+  const [isAppActive, setIsAppActive] = useState(() => AppState.currentState === 'active');
 
   useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      const active = state === 'active';
+      setIsAppActive(active);
+      if (active) setNow(new Date());
+    });
+    return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
+    if (!isFocused || !isAppActive) return;
+    setNow(new Date());
     const timer = setInterval(() => setNow(new Date()), 15000);
     return () => clearInterval(timer);
-  }, []);
+  }, [isFocused, isAppActive]);
 
   const activeForThisRoute = trackingActive && trackedRoute?.id === activeRoute.id;
   const returningForThisRoute = activeForThisRoute && isReturning;

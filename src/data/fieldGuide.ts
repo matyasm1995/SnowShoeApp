@@ -3,6 +3,7 @@ import type { ImageSourcePropType } from 'react-native';
 export interface FieldPhoto {
   id: string;
   caption?: string;
+  credit?: string;
   image: ImageSourcePropType;
 }
 
@@ -20,8 +21,18 @@ export const FIELD_GUIDE: readonly FieldCard[] = [
     title: 'Reindeer',
     norwegianName: 'Rein',
     photos: [
-      { id: 'winter', caption: 'Winter', image: require('../../assets/guide/reindeer.jpg') },
-      { id: 'summer', caption: 'Summer', image: require('../../assets/guide/reindeer_summer.jpg') },
+      {
+        id: 'winter',
+        caption: 'Winter',
+        credit: 'Photo: XYZA-2400 (CC0 · Wikimedia Commons)',
+        image: require('../../assets/guide/reindeer.jpg'),
+      },
+      {
+        id: 'summer',
+        caption: 'Summer',
+        credit: 'Photo: John Linnell / NINA (CC BY-SA 4.0)',
+        image: require('../../assets/guide/reindeer_summer.jpg'),
+      },
     ],
     points: [
       'Eyes shift from gold in summer to deep blue in winter, boosting night vision and UV sensitivity to spot lichen and predators.',
@@ -37,8 +48,18 @@ export const FIELD_GUIDE: readonly FieldCard[] = [
     title: 'Rock Ptarmigan',
     norwegianName: 'Fjellrype',
     photos: [
-      { id: 'winter', caption: 'Winter', image: require('../../assets/guide/ptarmigan.jpg') },
-      { id: 'summer', caption: 'Summer', image: require('../../assets/guide/ptarmigan_summer.jpg') },
+      {
+        id: 'winter',
+        caption: 'Winter',
+        credit: 'Photo: A S Begbie (CC BY-SA 4.0)',
+        image: require('../../assets/guide/ptarmigan.jpg'),
+      },
+      {
+        id: 'summer',
+        caption: 'Summer',
+        credit: 'Photo: Evgenii Salganik · Kvaløya (CC BY-SA 4.0)',
+        image: require('../../assets/guide/ptarmigan_summer.jpg'),
+      },
     ],
     points: [
       'Moults three times a year: mottled grey-brown on summer rock, turning pure snow-white in winter with a black tail tip (and black eye stripe on males).',
@@ -54,8 +75,18 @@ export const FIELD_GUIDE: readonly FieldCard[] = [
     title: 'Arctic Fox',
     norwegianName: 'Fjellrev',
     photos: [
-      { id: 'winter', caption: 'Winter', image: require('../../assets/guide/fox.jpg') },
-      { id: 'summer', caption: 'Summer', image: require('../../assets/guide/arctic_fox_summer.jpg') },
+      {
+        id: 'winter',
+        caption: 'Winter',
+        credit: 'Photo: Jonatan Pie (CC0 · Wikimedia Commons)',
+        image: require('../../assets/guide/fox.jpg'),
+      },
+      {
+        id: 'summer',
+        caption: 'Summer',
+        credit: 'Photo: Michael Haferkamp (CC BY-SA 3.0)',
+        image: require('../../assets/guide/arctic_fox_summer.jpg'),
+      },
     ],
     points: [
       'Turns pure snow-white in winter and moults to charcoal-brown and grey in summer (a rare "blue" colour morph stays dark grey year-round).',
@@ -71,8 +102,18 @@ export const FIELD_GUIDE: readonly FieldCard[] = [
     title: 'Red Fox',
     norwegianName: 'Rødrev',
     photos: [
-      { id: 'winter', caption: 'Winter', image: require('../../assets/guide/red_fox_winter.jpg') },
-      { id: 'summer', caption: 'Summer', image: require('../../assets/guide/red_fox_summer.jpg') },
+      {
+        id: 'winter',
+        caption: 'Winter',
+        credit: 'Photo: ClaudiaTen (CC BY-SA 4.0)',
+        image: require('../../assets/guide/red_fox_winter.jpg'),
+      },
+      {
+        id: 'summer',
+        caption: 'Summer',
+        credit: 'Photo: Charles J. Sharp (CC BY-SA 4.0)',
+        image: require('../../assets/guide/red_fox_summer.jpg'),
+      },
     ],
     points: [
       'Keeps its rusty-red coat all year, growing a much thicker winter pelage with black "socks", black ear backs, and a white-tipped tail.',
@@ -87,8 +128,18 @@ export const FIELD_GUIDE: readonly FieldCard[] = [
     title: 'Mountain Hare',
     norwegianName: 'Hare',
     photos: [
-      { id: 'winter', caption: 'Winter', image: require('../../assets/guide/hare_winter.jpg') },
-      { id: 'summer', caption: 'Summer', image: require('../../assets/guide/hare_summer.jpg') },
+      {
+        id: 'winter',
+        caption: 'Winter',
+        credit: 'Photo: Diego González Dopico (CC BY 4.0)',
+        image: require('../../assets/guide/hare_winter.jpg'),
+      },
+      {
+        id: 'summer',
+        caption: 'Summer',
+        credit: 'Photo: Evgeny Egoreichenkov (CC BY 4.0)',
+        image: require('../../assets/guide/hare_summer.jpg'),
+      },
     ],
     points: [
       'Changes from mottled grey-brown in summer to pure snow-white in winter — only the very tips of its ears stay jet-black all year.',
@@ -104,8 +155,18 @@ export const FIELD_GUIDE: readonly FieldCard[] = [
     title: 'Stoat / Ermine',
     norwegianName: 'Røyskatt',
     photos: [
-      { id: 'winter', caption: 'Winter', image: require('../../assets/guide/stoat_winter.jpg') },
-      { id: 'summer', caption: 'Summer', image: require('../../assets/guide/stoat_summer.jpg') },
+      {
+        id: 'winter',
+        caption: 'Winter',
+        credit: 'Photo: McZusatz (CC BY-SA 3.0)',
+        image: require('../../assets/guide/stoat_winter.jpg'),
+      },
+      {
+        id: 'summer',
+        caption: 'Summer',
+        credit: 'Photo: Marton Berntsen · Norway (CC BY-SA 4.0)',
+        image: require('../../assets/guide/stoat_summer.jpg'),
+      },
     ],
     points: [
       'Shifts from chestnut-brown with a creamy belly in summer to pure snow-white ("ermine") in winter — keeping a jet-black tail tip all year.',
@@ -121,8 +182,18 @@ export const FIELD_GUIDE: readonly FieldCard[] = [
     title: 'Moose',
     norwegianName: 'Elg',
     photos: [
-      { id: 'winter', caption: 'Winter', image: require('../../assets/guide/moose_winter.jpg') },
-      { id: 'summer', caption: 'Summer', image: require('../../assets/guide/moose_summer.jpg') },
+      {
+        id: 'winter',
+        caption: 'Winter',
+        credit: 'Photo: USFWS Mountain-Prairie (Public domain)',
+        image: require('../../assets/guide/moose_winter.jpg'),
+      },
+      {
+        id: 'summer',
+        caption: 'Summer',
+        credit: 'Photo: Paxson Woelber (CC BY-SA 4.0)',
+        image: require('../../assets/guide/moose_summer.jpg'),
+      },
     ],
     points: [
       'Called Skogens konge ("King of the Forest") — Europe’s largest land mammal, up to 2 meters at the shoulder and 400–600 kg.',
@@ -138,8 +209,18 @@ export const FIELD_GUIDE: readonly FieldCard[] = [
     title: 'Mountain Birch',
     norwegianName: 'Fjellbjørk',
     photos: [
-      { id: 'winter', caption: 'Winter', image: require('../../assets/guide/birch_winter.jpg') },
-      { id: 'summer', caption: 'Summer', image: require('../../assets/guide/birch_summer.jpg') },
+      {
+        id: 'winter',
+        caption: 'Winter',
+        credit: 'Photo: ArildV (CC BY-SA 3.0)',
+        image: require('../../assets/guide/birch_winter.jpg'),
+      },
+      {
+        id: 'summer',
+        caption: 'Summer',
+        credit: 'Photo: Orcaborealis · Norway (CC BY-SA 3.0)',
+        image: require('../../assets/guide/birch_summer.jpg'),
+      },
     ],
     points: [
       'Forms Norway’s northernmost tree line — multi-stemmed, gnarled trunks flex and bend under heavy snowloads instead of snapping.',
@@ -155,7 +236,12 @@ export const FIELD_GUIDE: readonly FieldCard[] = [
     title: 'Polar Twilight & Blue Hour',
     norwegianName: 'Mørketid',
     photos: [
-      { id: 'winter', caption: 'Winter', image: require('../../assets/guide/twilight.jpg') },
+      {
+        id: 'winter',
+        caption: 'Winter',
+        credit: 'Photo: Osopolar · Tromsø (CC BY-SA 3.0)',
+        image: require('../../assets/guide/twilight.jpg'),
+      },
     ],
     points: [
       'From late November to mid-January in Tromsø (69.6°N), the sun never crests the horizon — yet it is never pitch black at midday.',

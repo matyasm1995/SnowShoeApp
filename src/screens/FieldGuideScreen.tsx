@@ -91,6 +91,17 @@ function resolvePhotoSource(photo: PhotoEntry): ImageSourcePropType | null {
   return card.photos[0]?.image ?? null;
 }
 
+function resolvePhotoCredit(photo: PhotoEntry): string | null {
+  if (photo.kind === 'uri') return null;
+  const card = FIELD_GUIDE.find((c) => c.id === photo.builtinId);
+  if (!card || card.photos.length === 0) return null;
+  if (photo.photoId) {
+    const exact = card.photos.find((p) => p.id === photo.photoId);
+    if (exact) return exact.credit ?? null;
+  }
+  return card.photos[0]?.credit ?? null;
+}
+
 export function FieldGuideScreen() {
   const [cards, setCards] = useState<StoredGuideCard[]>(() => buildDefaultCards());
   const [hydrated, setHydrated] = useState(false);
@@ -282,10 +293,13 @@ export function FieldGuideScreen() {
     );
   };
 
-  const activeLightboxSource = lightbox
-    ? lightbox.photos[lightbox.index]
-      ? resolvePhotoSource(lightbox.photos[lightbox.index]!)
-      : null
+  const activeLightboxEntry =
+    lightbox && lightbox.photos[lightbox.index] ? lightbox.photos[lightbox.index]! : null;
+  const activeLightboxSource = activeLightboxEntry
+    ? resolvePhotoSource(activeLightboxEntry)
+    : null;
+  const activeLightboxCredit = activeLightboxEntry
+    ? resolvePhotoCredit(activeLightboxEntry)
     : null;
 
   return (
@@ -587,6 +601,12 @@ export function FieldGuideScreen() {
               </Pressable>
             </View>
           ) : null}
+
+          {activeLightboxCredit ? (
+            <Text style={styles.lightboxCredit} numberOfLines={1}>
+              {activeLightboxCredit}
+            </Text>
+          ) : null}
         </View>
       </Modal>
     </ScrollView>
@@ -740,7 +760,7 @@ const styles = StyleSheet.create({
   lightboxImage: { width: '100%', height: '82%' },
   lightboxNav: {
     position: 'absolute',
-    bottom: 40,
+    bottom: 44,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 24,
@@ -754,5 +774,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   lightboxCounter: { color: colors.text, fontSize: 16, fontWeight: '800' },
+  lightboxCredit: {
+    position: 'absolute',
+    bottom: 16,
+    left: 20,
+    right: 20,
+    textAlign: 'center',
+    color: 'rgba(255,255,255,0.55)',
+    fontSize: 11,
+    fontWeight: '600',
+  },
   pressed: { opacity: 0.78 },
 });

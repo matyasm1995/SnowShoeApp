@@ -34,6 +34,15 @@ import {
   buildNorgeskartUrl,
   latLonToUtm,
 } from '../utils/coordinates';
+import {
+  extractValidRawAltitudeM,
+  getDefaultGeoidOffsetM,
+  type TrackingPlatform,
+} from '../utils/trackingMath';
+
+const EMERGENCY_PLATFORM: TrackingPlatform =
+  Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web';
+const EMERGENCY_GEOID_OFFSET_M = getDefaultGeoidOffsetM(EMERGENCY_PLATFORM);
 
 const OFFICE_SMS_TARGETS = [
   { id: 'office', label: 'Office', phone: '97575875' },
@@ -95,17 +104,28 @@ export function EmergencyHelpScreen() {
 
   const applyLocation = useCallback((loc: Location.LocationObject) => {
     if (!mountedRef.current) return;
-    setCoords({
+    const validRawAlt = extractValidRawAltitudeM(
+      {
+        lat: loc.coords.latitude,
+        lon: loc.coords.longitude,
+        alt: loc.coords.altitude,
+        accuracy: loc.coords.accuracy,
+        altitudeAccuracy: loc.coords.altitudeAccuracy ?? null,
+        timestamp: loc.timestamp ?? Date.now(),
+      },
+      EMERGENCY_PLATFORM
+    );
+    setCoords((prev) => ({
       lat: loc.coords.latitude,
       lon: loc.coords.longitude,
       altM:
-        loc.coords.altitude !== null
-          ? Math.round(loc.coords.altitude - 32)
-          : null,
+        validRawAlt !== null
+          ? Math.round(validRawAlt + EMERGENCY_GEOID_OFFSET_M)
+          : prev?.altM ?? null,
       accuracyM:
         loc.coords.accuracy !== null ? Math.round(loc.coords.accuracy) : null,
       updatedAt: new Date(loc.timestamp ?? Date.now()),
-    });
+    }));
     setError(null);
   }, []);
 

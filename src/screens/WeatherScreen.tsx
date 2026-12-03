@@ -1,9 +1,10 @@
-import { useFocusEffect, useRoute } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused, useRoute } from '@react-navigation/native';
 import * as Location from 'expo-location';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -109,6 +110,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 export function WeatherScreen() {
+  const isFocused = useIsFocused();
   const route = useRoute();
   const paramSpotId = (route.params as { spotId?: string } | undefined)?.spotId;
 
@@ -122,6 +124,7 @@ export function WeatherScreen() {
   const [selectedTimeIndex, setSelectedTimeIndex] = useState<number>(0);
   const [timeSelectionPinned, setTimeSelectionPinned] = useState<boolean>(false);
   const [now, setNow] = useState(() => new Date());
+  const [isAppActive, setIsAppActive] = useState(() => AppState.currentState === 'active');
   const [weatherAlerts, setWeatherAlerts] = useState<WeatherAlertItem[]>([]);
   const [selectedAlert, setSelectedAlert] = useState<WeatherAlertItem | null>(null);
   const [avalanche, setAvalanche] = useState<AvalancheWarning | null>(null);
@@ -173,9 +176,20 @@ export function WeatherScreen() {
   }, [activeRoute.id, paramSpotId]);
 
   useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      const active = state === 'active';
+      setIsAppActive(active);
+      if (active) setNow(new Date());
+    });
+    return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
+    if (!isFocused || !isAppActive) return;
+    setNow(new Date());
     const timer = setInterval(() => setNow(new Date()), CONFIG.weather.refreshIntervalMs);
     return () => clearInterval(timer);
-  }, []);
+  }, [isFocused, isAppActive]);
 
   const allSpots = useMemo<WeatherSpot[]>(
     () => [...BUILTIN_WEATHER_SPOTS, ...customSpots],
