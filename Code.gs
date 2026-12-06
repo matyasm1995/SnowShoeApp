@@ -36,8 +36,8 @@ function computeMd5Hex(inputStr) {
 function buildWindowDateSet(daysAhead) {
   var allowed = {};
   var now = new Date();
-  // Include 2 days in the past (for yesterday's post-trip report) through daysAhead
-  for (var offset = -2; offset <= daysAhead; offset++) {
+  // Include 14 days in the past (for reviewing recent shifts/post-trip reports) through daysAhead
+  for (var offset = -14; offset <= daysAhead; offset++) {
     var d = new Date(now.getTime() + offset * 86400000);
     var monthIdx = parseInt(Utilities.formatDate(d, "Europe/Oslo", "M"), 10) - 1;
     var dayNum = parseInt(Utilities.formatDate(d, "Europe/Oslo", "d"), 10);

@@ -1160,6 +1160,13 @@ export function calculateDutyStatus(
   }
 
   if (!hasMatrix) {
+    if (Array.isArray(matrix) && matrix.length >= 3 && targetRowIdx === -1) {
+      return {
+        type: 'base',
+        title: 'Date Not Synced',
+        detail: 'Outside the synced schedule window — check the Google Sheet for older or further dates.',
+      };
+    }
     return {
       type: 'base',
       title: 'No Tours Scheduled',
@@ -1272,6 +1279,7 @@ export function findRowIndexForDate(matrix: string[][], targetDate: Date): numbe
   const targetMonth = monthNames[targetDate.getMonth()] ?? '';
 
   let currentMonth = '';
+  let sawAnyMonthHeader = false;
   for (let r = 0; r < matrix.length; r++) {
     const row = matrix[r];
     if (!row) continue;
@@ -1279,6 +1287,7 @@ export function findRowIndexForDate(matrix: string[][], targetDate: Date): numbe
     const col0 = (row[0] || '').toString().trim().toUpperCase();
     if (monthNames.includes(col0)) {
       currentMonth = col0;
+      sawAnyMonthHeader = true;
       continue;
     }
 
@@ -1288,10 +1297,14 @@ export function findRowIndexForDate(matrix: string[][], targetDate: Date): numbe
     }
   }
 
-  for (let r = 0; r < matrix.length; r++) {
-    const col1Day = parseInt((matrix[r]?.[1] || '').toString().trim(), 10);
-    if (col1Day === dayNumber) {
-      return r;
+  // Only fall back to day-number-only matching if the sheet has no month headers at all.
+  // Never silently match the same day in a different month (e.g. Jan 3 when Dec 3 is outside the synced window).
+  if (!sawAnyMonthHeader) {
+    for (let r = 0; r < matrix.length; r++) {
+      const col1Day = parseInt((matrix[r]?.[1] || '').toString().trim(), 10);
+      if (col1Day === dayNumber) {
+        return r;
+      }
     }
   }
 
