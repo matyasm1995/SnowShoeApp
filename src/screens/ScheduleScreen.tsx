@@ -200,19 +200,28 @@ export function ScheduleScreen() {
   const tverrRoute = getRouteById('tverrfjellet');
   const rundRoute = getRouteById('rundfjellet');
   const coffeeRoute = getRouteById('coffee-malangen');
+  const lyngenRoute = getRouteById('lyngen-fjord');
   const charlottenlundRoute = getRouteById('snowshoe-charlottenlund');
 
   const tverrForecast = useDualForecast(tverrRoute.weatherPoint, tverrRoute.summit);
   const rundForecast = useDualForecast(rundRoute.weatherPoint, rundRoute.summit);
   const coffeeForecast = useDualForecast(coffeeRoute.weatherPoint, null);
+  const lyngenForecast = useDualForecast(lyngenRoute.weatherPoint, null);
   const charlForecast = useDualForecast(charlottenlundRoute.weatherPoint, null);
   const bridgeForecast = useDualForecast(SANDNESSUNDBRUA_POINT, null);
 
   const alertPoint = useMemo(() => {
     if (homeCategory === 'hill_hike') return tverrRoute.weatherPoint;
     if (homeCategory === 'coffee_snowshoe') return coffeeRoute.weatherPoint;
+    if (homeCategory === 'fjord_tour') return lyngenRoute.weatherPoint;
     return charlottenlundRoute.weatherPoint;
-  }, [homeCategory, tverrRoute.weatherPoint, coffeeRoute.weatherPoint, charlottenlundRoute.weatherPoint]);
+  }, [
+    homeCategory,
+    tverrRoute.weatherPoint,
+    coffeeRoute.weatherPoint,
+    lyngenRoute.weatherPoint,
+    charlottenlundRoute.weatherPoint,
+  ]);
 
   useFocusEffect(
     useCallback(() => {
@@ -241,8 +250,12 @@ export function ScheduleScreen() {
 
   const dateKey = useMemo(() => osloDateKey(selectedDate), [selectedDate]);
   const todayKey = useMemo(() => osloDateKey(new Date()), []);
-  const startMin = closestAssignment?.startMinutes ?? (homeCategory === 'hill_hike' ? 570 : null);
-  const endMin = closestAssignment?.endMinutes ?? (homeCategory === 'hill_hike' ? 870 : null);
+  const startMin =
+    closestAssignment?.startMinutes ??
+    (homeCategory === 'hill_hike' ? 570 : homeCategory === 'fjord_tour' ? 510 : null);
+  const endMin =
+    closestAssignment?.endMinutes ??
+    (homeCategory === 'hill_hike' ? 870 : homeCategory === 'fjord_tour' ? 930 : null);
 
   const tverrSummary = useMemo(
     () => summarizeForecastWindow(tverrForecast.top?.hourly, dateKey, startMin, endMin),
@@ -257,6 +270,11 @@ export function ScheduleScreen() {
   const coffeeSummary = useMemo(
     () => summarizeForecastWindow(coffeeForecast.bottom?.hourly, dateKey, startMin, endMin),
     [coffeeForecast.bottom?.hourly, dateKey, startMin, endMin]
+  );
+
+  const lyngenSummary = useMemo(
+    () => summarizeForecastWindow(lyngenForecast.bottom?.hourly, dateKey, startMin, endMin),
+    [lyngenForecast.bottom?.hourly, dateKey, startMin, endMin]
   );
 
   const charlSummary = useMemo(
@@ -451,7 +469,9 @@ export function ScheduleScreen() {
           : rundSummary
         : homeCategory === 'coffee_snowshoe'
           ? coffeeSummary
-          : charlSummary;
+          : homeCategory === 'fjord_tour'
+            ? lyngenSummary
+            : charlSummary;
 
     return composeLocalMorningBriefing({
       dateIso: dateKey,
@@ -482,6 +502,7 @@ export function ScheduleScreen() {
     tverrSummary,
     rundSummary,
     coffeeSummary,
+    lyngenSummary,
     charlSummary,
     dateKey,
     profile.initials,
@@ -1278,6 +1299,42 @@ export function ScheduleScreen() {
                   ? `⚠️ Sandnessundbrua gusts ${Math.round(bridgeSummary.peakGustMs)} m/s (${bridgeSummary.peakTime}) — Tap for details`
                   : `Sandnessundbrua: max gust ${Math.round(bridgeSummary.peakGustMs)} m/s — Tap for details`}
             </Text>
+          </Pressable>
+        </View>
+      ) : homeCategory === 'fjord_tour' ? (
+        <View style={[sharedStyles.card, styles.weatherCheckCard]}>
+          <Pressable
+            onPress={() => openWeatherForSpot('lyngseidet')}
+            style={({ pressed }) => [styles.weatherTapArea, pressed && styles.pressed]}
+          >
+            <View style={styles.checkHeader}>
+              <WeatherIcon symbolCode={lyngenSummary.repHour?.symbolCode ?? null} size={22} />
+              <View style={styles.checkTitleCol}>
+                <Text style={styles.checkTitle}>LYNGEN FJORD · LYNGSEIDET</Text>
+                {lyngenSummary.windowLabel ? (
+                  <Text style={styles.checkWindowLabel}>{lyngenSummary.windowLabel}</Text>
+                ) : null}
+              </View>
+              <Text style={styles.weatherLinkHint}>Forecast →</Text>
+            </View>
+            {lyngenSummary.hasData ? (
+              <View style={styles.singleSummaryRow}>
+                <Text style={styles.singleSummaryTemp}>
+                  {lyngenSummary.repHour
+                    ? formatTemperature(lyngenSummary.repHour.airTemperatureC)
+                    : '—'}
+                </Text>
+                <Text style={styles.singleSummaryWind}>
+                  Max wind {lyngenSummary.peakWindMs.toFixed(1)} m/s{' '}
+                  {lyngenSummary.dirDeg !== null ? windCardinal(lyngenSummary.dirDeg) : ''} · Gust{' '}
+                  {Math.round(lyngenSummary.peakGustMs)} m/s
+                </Text>
+              </View>
+            ) : (
+              <Text style={styles.weatherUnavailableText}>
+                {formatUnavailableWeather(lyngenSummary)}
+              </Text>
+            )}
           </Pressable>
         </View>
       ) : homeCategory === 'coffee_snowshoe' ? (

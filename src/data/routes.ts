@@ -6,6 +6,7 @@ export type TourCategory =
   | 'hill_hike'
   | 'ski'
   | 'fatbike'
+  | 'fjord_tour'
   | 'bridge';
 
 export interface GeoPoint {
@@ -636,6 +637,78 @@ export const ROUTE_CATALOG: readonly ActivityRoute[] = [
     track: [],
   },
   {
+    id: 'lyngen-fjord',
+    name: 'Arctic Fjord Adventure · Lyngen (7h)',
+    shortLabel: 'Lyngen Fjord',
+    area: 'Lyngen Alps · 176 km Loop',
+    category: 'fjord_tour',
+    checklistId: 'lyngen_fjord',
+    defaultDurationMinutes: 420,
+    driveMinutesEachWay: 0,
+    meetingPoint: 'Tromsø Outdoor Shop (Meet 08:15 · Depart 08:30 sharp)',
+    returnNote:
+      '176 km fjord & mountain loop. Critical deadline: catch the 10:05 Breivikeidet → Svensby ferry (arrive 09:30). Call Vollan Gjestestue (77 72 23 00) in the morning for 13:30 lunch.',
+    usesBridgeWarning: false,
+    hasActiveTracking: false,
+    trackingMode: 'none',
+    trailhead: { latitude: 69.649728, longitude: 18.957733, elevationMeters: 5 },
+    weatherPoint: { latitude: 69.576258, longitude: 20.219070, elevationMeters: 5 },
+    summit: null,
+    ascentBearingDeg: 105,
+    totalDistanceKm: 176,
+    gates: [
+      {
+        id: 'lyngen-ferry',
+        label: 'Breivikeidet Ferry (10:05)',
+        targetElevationMeters: 3,
+        offsetMinutes: 60,
+        lat: 69.669898,
+        lon: 19.649348,
+      },
+      {
+        id: 'lyngen-lyngseidet',
+        label: 'Lyngseidet Harbour (leave 11:45)',
+        targetElevationMeters: 5,
+        offsetMinutes: 155,
+        lat: 69.576258,
+        lon: 20.219070,
+      },
+      {
+        id: 'lyngen-furustua',
+        label: 'Furustua SA · Furuflaten',
+        targetElevationMeters: 10,
+        offsetMinutes: 235,
+        lat: 69.439715,
+        lon: 20.155466,
+      },
+      {
+        id: 'lyngen-vollan',
+        label: 'Vollan Gjestestue Lunch (13:30)',
+        targetElevationMeters: 8,
+        offsetMinutes: 300,
+        isTurnaround: true,
+        lat: 69.218206,
+        lon: 19.559659,
+      },
+    ],
+    track: buildMeasuredTrack(
+      [
+        [69.649728, 18.957733, 5],
+        [69.669898, 19.649348, 3],
+        [69.663478, 19.810423, 3],
+        [69.629524, 19.830250, 15],
+        [69.603214, 19.948758, 12],
+        [69.576258, 20.219070, 5],
+        [69.479952, 20.176711, 20],
+        [69.439715, 20.155466, 10],
+        [69.381073, 20.086788, 15],
+        [69.218206, 19.559659, 8],
+        [69.649728, 18.957733, 5],
+      ],
+      176
+    ),
+  },
+  {
     id: 'sandnessundbrua',
     name: 'Sandnessundbrua · Kvaløya Bridge',
     shortLabel: 'Kvaløya Bridge',
@@ -671,6 +744,7 @@ export function matchRouteForText(
   const lower = combinedText.toLowerCase();
 
   if (category === 'bridge') return getRouteById('sandnessundbrua');
+  if (category === 'fjord_tour' || lower.includes('lyngen')) return getRouteById('lyngen-fjord');
   if (category === 'coffee_snowshoe') return getRouteById('coffee-malangen');
   if (category === 'fatbike') return getRouteById('fatbike-tromsoya');
 

@@ -814,6 +814,12 @@ function pushDetectShip(text) {
 function pushInferCategory(headerTitle, cellText) {
   var combined = (headerTitle + " " + cellText).toLowerCase();
   if (
+    combined.indexOf("lyngen") !== -1 ||
+    combined.indexOf("fjord tour") !== -1 ||
+    combined.indexOf("fjord adventure") !== -1 ||
+    combined.indexOf("fjordtour") !== -1
+  ) return "Lyngen Fjord Tour";
+  if (
     combined.indexOf("coffe") !== -1 ||
     combined.indexOf("coffee") !== -1 ||
     combined.indexOf("cafe") !== -1 ||
@@ -843,6 +849,7 @@ function pushInferCategory(headerTitle, cellText) {
 
 function pushMatchRegularTitle(headerTitle) {
   var lower = String(headerTitle || "").toLowerCase();
+  if (lower.indexOf("lyngen") !== -1 || lower.indexOf("fjord tour") !== -1 || lower.indexOf("fjord adventure") !== -1) return "Lyngen Fjord Tour";
   if (/\bm5\b/.test(lower) || (lower.indexOf("ski") !== -1 && /14[:.]15/.test(lower))) return "HG ski trip";
   if (/\bn5\b/.test(lower) || (lower.indexOf("snowshoe") !== -1 && /14[:.]15/.test(lower))) return "HG snowshoe trip";
   if (lower.indexOf("coffe") !== -1 || lower.indexOf("coffee") !== -1) return "Coffee trip";

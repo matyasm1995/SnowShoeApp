@@ -3,6 +3,7 @@ import {
   SANDNESSUNDBRUA_POINT,
   type GeoPoint,
 } from './routes';
+import { BREIVIKEIDET_FERRY_POINT, LYNGSEIDET_POINT } from './lyngenTour';
 import { loadJson, saveJson } from '../services/persistence';
 
 export interface WeatherPoint {
@@ -58,6 +59,24 @@ export const BUILTIN_WEATHER_SPOTS: readonly WeatherSpot[] = [
     usesBridgeWarning: true,
   },
   {
+    id: 'lyngseidet',
+    name: 'Lyngen · Lyngseidet',
+    subtitle: 'Arctic Fjord Tour · Lyngen Loop',
+    point: LYNGSEIDET_POINT,
+    summit: null,
+    showAvalanche: false,
+    usesBridgeWarning: false,
+  },
+  {
+    id: 'breivikeidet-ferry',
+    name: 'Breivikeidet Ferry',
+    subtitle: 'Ullsfjorden · Route 191 Ferry Wind',
+    point: BREIVIKEIDET_FERRY_POINT,
+    summit: null,
+    showAvalanche: false,
+    usesBridgeWarning: false,
+  },
+  {
     id: 'charlottenlund',
     name: 'Charlottenlund',
     subtitle: 'Ski · Fatbike · Snowshoe & Campfire',
@@ -85,6 +104,8 @@ export function routeIdToWeatherSpotId(routeId: string): string {
       return 'rundfjellet';
     case 'coffee-malangen':
       return 'coffee-hike';
+    case 'lyngen-fjord':
+      return 'lyngseidet';
     case 'sandnessundbrua':
       return 'kvaloya-bridge';
     default:

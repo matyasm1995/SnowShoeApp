@@ -3,7 +3,8 @@ export type ChecklistId =
   | 'mountain'
   | 'fatbike'
   | 'hg_snowshoe'
-  | 'hg_ski';
+  | 'hg_ski'
+  | 'lyngen_fjord';
 
 export interface ChecklistItem {
   id: string;
@@ -76,6 +77,18 @@ export const CHECKLISTS: Record<ChecklistId, ChecklistTemplate> = {
       ...STANDARD_LABELS,
       'Skis',
       'Shoes',
+    ].map(item),
+  },
+  lyngen_fjord: {
+    id: 'lyngen_fjord',
+    title: 'Lyngen Fjord Tour prep',
+    items: [
+      'Lefse',
+      'Hot Solbær drink',
+      'Cups',
+      'Child seat (if kids booked)',
+      'Called Vollan Gjestestue (77 72 23 00)',
+      'Checked Breivikeidet–Svensby ferry & road alerts',
     ].map(item),
   },
 };

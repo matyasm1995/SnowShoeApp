@@ -35,6 +35,7 @@ import {
   X,
 } from 'lucide-react-native';
 
+import { LyngenTourCompanion } from '../components/LyngenTourCompanion';
 import { TripReportModal } from '../components/TripReportModal';
 import { WeatherAlertModal } from '../components/WeatherAlertModal';
 import { WeatherIcon } from '../components/WeatherIcon';
@@ -806,7 +807,18 @@ export function TourOverviewScreen() {
         </Pressable>
       ) : null}
 
-      {/* 8. GPS Tracking & Offline Map / GPX Export */}
+      {/* 8. Lyngen Loop Companion OR GPS Tracking & GPX Export */}
+      {activeRoute.id === 'lyngen-fjord' ? (
+        <LyngenTourCompanion
+          tourKey={tourKey}
+          dateKey={dateKey}
+          guestCount={activeAssignment?.guestCount ?? 0}
+          dietaryNotes={roster.guests
+            .map((g) => (g.medicalNotes || '').trim())
+            .filter((n) => n.length > 0)}
+        />
+      ) : null}
+
       {activeRoute.hasActiveTracking ? (
         <Pressable
           onPress={() => navigation.navigate('Tracking')}

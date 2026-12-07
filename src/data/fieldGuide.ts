@@ -252,4 +252,31 @@ export const FIELD_GUIDE: readonly FieldCard[] = [
       'On crisp polar-night afternoons, deep blue hour can fade straight into glowing green Northern Lights overhead.',
     ],
   },
+  {
+    id: 'lyngen-alps',
+    title: 'Lyngen Alps & Fjords',
+    norwegianName: 'Lyngsalpan · Ittuvárit',
+    photos: [
+      {
+        id: 'winter',
+        caption: 'Glacier',
+        credit: 'Photo: Evgenii Salganik · Steindalsbreen (CC BY-SA 4.0)',
+        image: require('../../assets/guide/lyngen_winter.jpg'),
+      },
+      {
+        id: 'summer',
+        caption: 'Blåvatnet',
+        credit: 'Photo: Evgenii Salganik · Blåvatnet (CC BY-SA 4.0)',
+        image: require('../../assets/guide/lyngen_summer.jpg'),
+      },
+    ],
+    points: [
+      'Ancient seafloor in the sky: the razor-sharp central spine is dense dark gabbro (>400M years old, one of Scandinavia’s largest ophiolites), carved by glaciers while softer surrounding rock eroded away.',
+      'Holds ~100–140 glaciers crowned by Jiehkkevárri (1,834 m), the highest peak in Troms — first climbed July 4, 1899.',
+      'Three official names (since Sept 2024): Lyngsalpan (Norwegian), Ittuvárit (Northern Sámi), and Yykeänvaarat (Kven) — reflecting the historic "Meeting of the Three Tribes".',
+      'Lyngen Horse (coat of arms): Norway’s smallest native horse breed (125–145 cm), hardy enough for Arctic winters and saved from near-extinction in the 1930s.',
+      'WWII & Jan Baalsrud (1943): sole survivor of the MK Bratholm resistance mission fled down Lyngsdalen past an avalanche into Furuflaten, where locals hid him and rowed him across Lyngenfjorden.',
+      'Lyngsalpan Landscape Protection Area (961 km², est. 2004): drones are strictly prohibited to protect wildlife and Sámi summer reindeer pastures.',
+    ],
+  },
 ];

@@ -21,3 +21,5 @@ All Field Guide photos are real wildlife and Arctic nature photographs sourced f
 | `birch_winter.jpg` | ArildV | CC BY-SA 3.0 | [File:Montane Birch forests in Torkilstöten (winter)b.jpg](https://commons.wikimedia.org/wiki/File:Montane_Birch_forests_in_Torkilst%C3%B6ten_(winter)b.jpg) |
 | `birch_summer.jpg` | Orcaborealis | CC BY-SA 3.0 | [File:Mountain-birch-Trollheimen.jpg](https://commons.wikimedia.org/wiki/File:Mountain-birch-Trollheimen.jpg) |
 | `twilight.jpg` | Osopolar | CC BY-SA 3.0 | [File:Morketidettermiddag.JPG](https://commons.wikimedia.org/wiki/File:Morketidettermiddag.JPG) |
+| `lyngen_winter.jpg` | Evgenii Salganik | CC BY-SA 4.0 | [File:Steindalsbreen.jpg](https://commons.wikimedia.org/wiki/File:Steindalsbreen.jpg) |
+| `lyngen_summer.jpg` | Evgenii Salganik | CC BY-SA 4.0 | [File:Blavatnet.jpg](https://commons.wikimedia.org/wiki/File:Blavatnet.jpg) |

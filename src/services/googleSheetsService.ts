@@ -521,6 +521,15 @@ function inferTourCategory(headerTitle: string, combinedText: string): {
   const combined = `${headerTitle} ${combinedText}`.toLowerCase();
 
   if (
+    combined.includes('lyngen') ||
+    combined.includes('fjord tour') ||
+    combined.includes('fjord adventure') ||
+    combined.includes('fjordtour')
+  ) {
+    return { activity: 'hiking', tourCategory: 'fjord_tour' };
+  }
+
+  if (
     combined.includes('coffe') ||
     combined.includes('coffee') ||
     combined.includes('cafe') ||
@@ -570,6 +579,8 @@ function inferTourCategory(headerTitle: string, combinedText: string): {
 
 function activityDisplayLabel(category: TourCategory): string {
   switch (category) {
+    case 'fjord_tour':
+      return 'Lyngen Fjord Tour';
     case 'hill_hike':
       return 'Hill Hike';
     case 'coffee_snowshoe':
@@ -711,6 +722,14 @@ function detectMeetingPoint(
 
 function matchRegularTourTitle(headerTitle: string): string | null {
   const lower = headerTitle.toLowerCase();
+
+  if (
+    lower.includes('lyngen') ||
+    lower.includes('fjord tour') ||
+    lower.includes('fjord adventure')
+  ) {
+    return 'Lyngen Fjord Tour';
+  }
 
   // Coastal cruise (Hurtigruten / Havila) regular tours
   if (/\bm5\b/.test(lower) || (lower.includes('ski') && /14[:.]15/.test(lower))) {
@@ -1679,13 +1698,15 @@ export function parseGuideAssignments(
       parseTimeRangeFromText(headerTitle);
 
     const defaultDur =
-      tourCategory === 'hill_hike'
-        ? 300
-        : tourCategory === 'coffee_snowshoe'
-          ? 270
-          : tourCategory === 'easy_snowshoe'
-            ? 150
-            : 180;
+      tourCategory === 'fjord_tour'
+        ? 420
+        : tourCategory === 'hill_hike'
+          ? 300
+          : tourCategory === 'coffee_snowshoe'
+            ? 270
+            : tourCategory === 'easy_snowshoe'
+              ? 150
+              : 180;
 
     const startMinutes = parsedTime?.startMinutes ?? null;
     const endMinutes =
@@ -1929,13 +1950,15 @@ export function parseCompanyDayOperations(
       parseTimeRangeFromText(headerTitle);
 
     const defaultDur =
-      tourCategory === 'hill_hike'
-        ? 300
-        : tourCategory === 'coffee_snowshoe'
-          ? 270
-          : tourCategory === 'easy_snowshoe'
-            ? 150
-            : 180;
+      tourCategory === 'fjord_tour'
+        ? 420
+        : tourCategory === 'hill_hike'
+          ? 300
+          : tourCategory === 'coffee_snowshoe'
+            ? 270
+            : tourCategory === 'easy_snowshoe'
+              ? 150
+              : 180;
 
     const startMinutes = parsedTime?.startMinutes ?? null;
     const endMinutes =

@@ -125,7 +125,9 @@ export function FieldGuideScreen() {
       const storedV3 = await loadJson<StoredGuideCard[]>(STORAGE_KEY_GUIDE);
       if (!active) return;
       if (Array.isArray(storedV3) && storedV3.length > 0) {
-        setCards(storedV3);
+        const existingIds = new Set(storedV3.map((c) => c.id));
+        const missingBuiltins = buildDefaultCards().filter((c) => !existingIds.has(c.id));
+        setCards(missingBuiltins.length > 0 ? [...storedV3, ...missingBuiltins] : storedV3);
         setHydrated(true);
         return;
       }

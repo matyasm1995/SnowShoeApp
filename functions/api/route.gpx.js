@@ -81,6 +81,35 @@ const ROUTE_GPX_DATA = {
       [69.52606, 18.842394, 50.3], [69.52643, 18.86262, 15.2],
     ],
   },
+  'lyngen-fjord': {
+    name: 'Arctic Fjord Adventure · Lyngen Loop (7h)',
+    area: 'Lyngen Alps · 176 km Loop',
+    waypoints: [
+      { name: 'Tromsø Outdoor Shop (08:30)', lat: 69.649728, lon: 18.957733, ele: 5 },
+      { name: 'Breivikeidet Ferry Terminal (10:05 ferry)', lat: 69.669898, lon: 19.649348, ele: 3 },
+      { name: 'Svensby Ferry Dock (10:25)', lat: 69.663478, lon: 19.810423, ele: 3 },
+      { name: 'Stop 1 · Kjosen Entrance', lat: 69.629524, lon: 19.83025, ele: 15 },
+      { name: 'Stop 2 · Mid-Kjosen & Store Kjostinden', lat: 69.603214, lon: 19.948758, ele: 12 },
+      { name: 'Lyngseidet Harbour (leave 11:45)', lat: 69.576258, lon: 20.21907, ele: 5 },
+      { name: 'Stop 3 · Lyngspollen / Pollfjellet', lat: 69.479952, lon: 20.176711, ele: 20 },
+      { name: 'Stop 4 · Furustua SA (Furuflaten)', lat: 69.439715, lon: 20.155466, ele: 10 },
+      { name: 'Stop 5 · Rasteby / Storfjorden', lat: 69.381073, lon: 20.086788, ele: 15 },
+      { name: 'Vollan Gjestestue Lunch (13:30-14:30)', lat: 69.218206, lon: 19.559659, ele: 8 },
+    ],
+    track: [
+      [69.649728, 18.957733, 5],
+      [69.669898, 19.649348, 3],
+      [69.663478, 19.810423, 3],
+      [69.629524, 19.83025, 15],
+      [69.603214, 19.948758, 12],
+      [69.576258, 20.21907, 5],
+      [69.479952, 20.176711, 20],
+      [69.439715, 20.155466, 10],
+      [69.381073, 20.086788, 15],
+      [69.218206, 19.559659, 8],
+      [69.649728, 18.957733, 5],
+    ],
+  },
 };
 
 function escapeXml(value) {
