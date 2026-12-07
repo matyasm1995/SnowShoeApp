@@ -172,14 +172,19 @@ export function LyngenTourCompanion({
     commitState((prev) => ({ ...prev, doneStops: {} }));
   };
 
+  const navigableStops = useMemo(
+    () => LYNGEN_STOPS.filter((s) => !s.tags.includes('start')),
+    []
+  );
+
   const nextStop: LyngenStop | null = useMemo(
-    () => LYNGEN_STOPS.find((s) => !state.doneStops[s.id]) ?? null,
-    [state.doneStops]
+    () => navigableStops.find((s) => !state.doneStops[s.id]) ?? null,
+    [navigableStops, state.doneStops]
   );
 
   const completedCount = useMemo(
-    () => LYNGEN_STOPS.filter((s) => Boolean(state.doneStops[s.id])).length,
-    [state.doneStops]
+    () => navigableStops.filter((s) => Boolean(state.doneStops[s.id])).length,
+    [navigableStops, state.doneStops]
   );
 
   const totalMeals = state.meals.fish + state.meals.chicken + state.meals.vegan;
@@ -338,7 +343,7 @@ export function LyngenTourCompanion({
         <View style={styles.sectionHeaderRow}>
           <Navigation color={colors.accent} size={18} />
           <Text style={[styles.cardHeading, { flex: 1 }]}>
-            LOOP NAVIGATION & STOPS ({completedCount}/{LYNGEN_STOPS.length})
+            LOOP NAVIGATION & STOPS ({completedCount}/{navigableStops.length})
           </Text>
           {completedCount > 0 ? (
             <Pressable
@@ -397,7 +402,7 @@ export function LyngenTourCompanion({
           <View style={styles.allDoneBanner}>
             <Check color={colors.success} size={18} />
             <Text style={styles.allDoneText}>
-              All 10 Lyngen stops completed! Safe drive back to Tromsø Outdoor.
+              All {navigableStops.length} Lyngen stops completed! Safe drive back to Tromsø Outdoor.
             </Text>
           </View>
         )}
@@ -424,6 +429,7 @@ export function LyngenTourCompanion({
         <Text style={styles.subSectionLabel}>STOP-BY-STOP SCRIPT (TAP TO EXPAND)</Text>
         <View style={styles.stopsList}>
           {LYNGEN_STOPS.map((stop) => {
+            const isStart = stop.tags.includes('start');
             const done = Boolean(state.doneStops[stop.id]);
             const isNext = nextStop?.id === stop.id;
             const expanded = expandedStopId === stop.id;
@@ -476,20 +482,22 @@ export function LyngenTourCompanion({
                     </View>
                   </Pressable>
 
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Navigate to ${stop.title}`}
-                    onPress={() =>
-                      void openExternalUrl(
-                        buildStopNavigationUrl(stop.lat, stop.lon, stop.title),
-                        stop.title
-                      )
-                    }
-                    style={({ pressed }) => [styles.goBtn, pressed && styles.pressed]}
-                  >
-                    <Navigation color={colors.accentSoft} size={15} />
-                    <Text style={styles.goBtnText}>Go</Text>
-                  </Pressable>
+                  {!isStart ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Navigate to ${stop.title}`}
+                      onPress={() =>
+                        void openExternalUrl(
+                          buildStopNavigationUrl(stop.lat, stop.lon, stop.title),
+                          stop.title
+                        )
+                      }
+                      style={({ pressed }) => [styles.goBtn, pressed && styles.pressed]}
+                    >
+                      <Navigation color={colors.accentSoft} size={15} />
+                      <Text style={styles.goBtnText}>Go</Text>
+                    </Pressable>
+                  ) : null}
                 </View>
 
                 {expanded ? (
