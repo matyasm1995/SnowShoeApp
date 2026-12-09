@@ -469,6 +469,9 @@ function doPost(e) {
     if (body.action === "submit_bug_report") {
       return handleSubmitBugReport(body);
     }
+    if (body.action === "update_road_alert_prefs") {
+      return handleUpdateRoadAlertPrefs(body);
+    }
 
     var pairs = [
       "fvv=1",
@@ -644,6 +647,10 @@ function handleRegisterPush(body) {
     savePushSubscribers(subs);
   } finally {
     lock.releaseLock();
+  }
+
+  if (body.roadAlertPrefs && typeof body.roadAlertPrefs === "object") {
+    v2SaveGuideRoadAlertPrefs(initials, body.roadAlertPrefs);
   }
 
   return jsonOut({ status: "success", registered: true });
@@ -1457,6 +1464,10 @@ function handleRegisterWebPush(body) {
     saveWebPushSubscribers(subs);
   } finally {
     lock.releaseLock();
+  }
+
+  if (body.roadAlertPrefs && typeof body.roadAlertPrefs === "object") {
+    v2SaveGuideRoadAlertPrefs(initials, body.roadAlertPrefs);
   }
 
   return jsonOut({ status: "success", registered: true, platform: "web" });
@@ -3587,12 +3598,24 @@ function v2GenerateMorningBriefingForGuide(guideState, env, dateIso, subscriber)
   );
 }
 
-function v2SendPushToGuideInitials(targetInitials, title, body, pushType, targetDateIso) {
+function v2SendPushToGuideInitials(targetInitials, title, body, pushType, targetDateIso, extraData) {
   var normTarget = String(targetInitials || "").trim().toUpperCase();
   if (!normTarget) return { expoSent: 0, webSent: 0 };
 
   var expoSent = 0;
   var webSent = 0;
+
+  var baseData = {
+    type: pushType,
+    targetDateIso: targetDateIso
+  };
+  if (extraData && typeof extraData === "object") {
+    Object.keys(extraData).forEach(function(k) {
+      if (extraData[k] !== undefined && extraData[k] !== null) {
+        baseData[k] = String(extraData[k]);
+      }
+    });
+  }
 
   // 1. Expo Push (Android APK)
   var expoSubs = loadPushSubscribers();
@@ -3608,10 +3631,7 @@ function v2SendPushToGuideInitials(targetInitials, title, body, pushType, target
       body: body,
       priority: "high",
       channelId: "default",
-      data: {
-        type: pushType,
-        targetDateIso: targetDateIso
-      }
+      data: baseData
     });
   }
 
@@ -3644,6 +3664,19 @@ function v2SendPushToGuideInitials(targetInitials, title, body, pushType, target
     var accessToken = getFcmV1AccessToken();
     if (accessToken) {
       var staleWeb = [];
+      var webDataPayload = {
+        title: title,
+        body: body,
+        type: pushType,
+        targetDateIso: targetDateIso
+      };
+      if (extraData && typeof extraData === "object") {
+        Object.keys(extraData).forEach(function(k) {
+          if (extraData[k] !== undefined && extraData[k] !== null) {
+            webDataPayload[k] = String(extraData[k]);
+          }
+        });
+      }
       for (var m = 0; m < matchingWebSubs.length; m++) {
         var ws = matchingWebSubs[m];
         try {
@@ -3657,12 +3690,7 @@ function v2SendPushToGuideInitials(targetInitials, title, body, pushType, target
             payload: JSON.stringify({
               message: {
                 token: ws.fcmToken,
-                data: {
-                  title: title,
-                  body: body,
-                  type: pushType,
-                  targetDateIso: targetDateIso
-                },
+                data: webDataPayload,
                 webpush: {
                   headers: { Urgency: "high", TTL: "21600" }
                 }
@@ -4128,11 +4156,13 @@ function setupScheduleChangeTrigger() {
 }
 
 /**
- * Convenience helper: sets up the daily 08:30 Morning Briefing trigger
- * (and ensures the disabled Schedule Change trigger is removed).
+ * Convenience helper: sets up the daily 08:30 Morning Briefing trigger,
+ * the 15-minute Vegvesen Road Status trigger, and ensures the disabled
+ * Schedule Change trigger is removed.
  */
 function setupAllV2Triggers() {
   setupMorningBriefingTrigger();
+  setupVegvesenRoadTrigger();
   disableScheduleChangeTrigger();
 }
 
@@ -4196,6 +4226,659 @@ function testMorningBriefingNow() {
 function testMorningBriefingForTomorrow() {
   v2RunMorningBriefingTestForOffset(1);
 }
+
+// ============================================================================
+// BATCH 4: STATENS VEGVESEN ROAD STATUS & ROUTE PUSH NOTIFICATIONS (v2.0)
+// ============================================================================
+
+var ROAD_ALERT_PREFS_PROP_KEY = "ROAD_ALERT_PREFS_V1";
+var ROAD_ALERT_STATE_PROP_KEY = "ROAD_ALERT_STATE_V1";
+var VEGVESEN_WFS_ROADS_URL =
+  "https://ogckart-sn1.atlas.vegvesen.no/datex_3_1/ows?service=WFS&version=1.0.0&request=GetFeature&typeName=datex_3_1:SituationSimple&outputFormat=application/json&bbox=18.2,69.1,20.6,69.9,EPSG:4326";
+
+var VEGVESEN_ROAD_CORRIDORS = [
+  {
+    id: "kvaloya",
+    title: "Tverrfjellet · Kvaløya",
+    shortLabel: "Tverrfjellet (Fv862)",
+    allowedRoads: ["F862", "E8"],
+    hasFerryCrossing: false,
+    polyline: [
+      [18.95623, 69.64993], [18.95388, 69.6478], [18.9512, 69.64822], [18.95648, 69.65598],
+      [18.95099, 69.65696], [18.95546, 69.65818], [18.96227, 69.6732], [18.96962, 69.67593],
+      [18.98006, 69.67545], [18.97111, 69.67623], [18.96886, 69.67856], [18.96733, 69.6774],
+      [18.96892, 69.67868], [18.96164, 69.68036], [18.9536, 69.67925], [18.92972, 69.67187],
+      [18.90999, 69.6722], [18.90059, 69.67993], [18.90824, 69.68559], [18.90813, 69.68835],
+      [18.89474, 69.69389], [18.88371, 69.69585], [18.84572, 69.68541], [18.79506, 69.68329],
+      [18.78332, 69.68125], [18.76703, 69.67518], [18.76009, 69.6742], [18.74794, 69.67715],
+      [18.7461, 69.68055], [18.7391, 69.68215], [18.71666, 69.68215], [18.70508, 69.68445],
+      [18.67651, 69.68588], [18.66211, 69.68456], [18.65342, 69.68548], [18.62821, 69.6723],
+      [18.57143, 69.66295], [18.54136, 69.6523], [18.48571, 69.64945], [18.47144, 69.64504]
+    ]
+  },
+  {
+    id: "malangen",
+    title: "Coffee Trip · Malangen",
+    shortLabel: "Coffee Trip (Fv858)",
+    allowedRoads: ["F862", "E8", "F858"],
+    hasFerryCrossing: false,
+    polyline: [
+      [18.95623, 69.64993], [18.95388, 69.6478], [18.9512, 69.64822], [18.95648, 69.65598],
+      [18.95099, 69.65696], [18.95546, 69.65818], [18.96227, 69.6732], [18.96962, 69.67593],
+      [18.98006, 69.67545], [18.97111, 69.67623], [18.96886, 69.67856], [18.96733, 69.6774],
+      [18.96892, 69.67868], [18.96164, 69.68036], [18.92972, 69.67187], [18.90999, 69.6722],
+      [18.90059, 69.67993], [18.90824, 69.68559], [18.90813, 69.68835], [18.88703, 69.69549],
+      [18.8801, 69.69522], [18.84502, 69.68531], [18.79506, 69.68329], [18.76051, 69.67423],
+      [18.74858, 69.6771], [18.74605, 69.67656], [18.74484, 69.67194], [18.75506, 69.66378],
+      [18.74632, 69.65951], [18.7427, 69.65241], [18.72871, 69.64359], [18.72007, 69.63344],
+      [18.72481, 69.62966], [18.73142, 69.6285], [18.74321, 69.62972], [18.76964, 69.62688],
+      [18.79349, 69.62817], [18.80504, 69.62522], [18.80686, 69.60929], [18.81189, 69.60403],
+      [18.80412, 69.60002], [18.80067, 69.5918], [18.77931, 69.57275], [18.81671, 69.56074],
+      [18.8176, 69.55861], [18.81309, 69.55733], [18.81624, 69.56096], [18.82771, 69.56248],
+      [18.85063, 69.55503], [18.85864, 69.53686], [18.85744, 69.53127], [18.86284, 69.52609]
+    ]
+  },
+  {
+    id: "lyngen",
+    title: "Lyngen Fjord Tour",
+    shortLabel: "Lyngen Loop",
+    allowedRoads: ["F862", "E8", "F91", "F868", "E6"],
+    hasFerryCrossing: true,
+    polyline: [
+      [18.95623, 69.64993], [18.95259, 69.648], [18.96386, 69.65442], [18.98614, 69.64764],
+      [18.94515, 69.62394], [18.9348, 69.59935], [18.93942, 69.5871], [18.95791, 69.57326],
+      [18.96216, 69.55801], [18.97393, 69.54613], [18.98324, 69.54391], [19.00894, 69.54633],
+      [19.06973, 69.55781], [19.12752, 69.56361], [19.14329, 69.56304], [19.17156, 69.57231],
+      [19.1844, 69.57031], [19.18156, 69.56208], [19.18688, 69.56142], [19.1987, 69.56755],
+      [19.24803, 69.57907], [19.34258, 69.60707], [19.38647, 69.61333], [19.40765, 69.6198],
+      [19.41097, 69.62168], [19.40444, 69.62787], [19.41565, 69.63216], [19.47327, 69.64331],
+      [19.52206, 69.64467], [19.53325, 69.65012], [19.55573, 69.65255], [19.58019, 69.65908],
+      [19.63467, 69.66526], [19.65009, 69.66996], [19.81093, 69.66349], [19.81963, 69.65842],
+      [19.81779, 69.64285], [19.83713, 69.62372], [19.85591, 69.61897], [19.86874, 69.61889],
+      [19.86942, 69.61585], [19.88571, 69.61176], [19.94512, 69.60486], [19.97803, 69.59338],
+      [20.04865, 69.58656], [20.11367, 69.58889], [20.14198, 69.5856], [20.19844, 69.57414],
+      [20.21891, 69.57629], [20.22416, 69.56878], [20.21821, 69.55855], [20.2208, 69.51877],
+      [20.19507, 69.49435], [20.19807, 69.4921], [20.17012, 69.47788], [20.15803, 69.45629],
+      [20.16038, 69.45131], [20.15176, 69.4452], [20.15477, 69.41269], [20.1442, 69.40185],
+      [20.10502, 69.38565], [20.04513, 69.37376], [19.98018, 69.35048], [19.96002, 69.33746],
+      [19.97531, 69.33724], [19.97626, 69.33513], [19.91978, 69.29601], [19.87985, 69.25876],
+      [19.88384, 69.25542], [19.85507, 69.24807], [19.84183, 69.23845], [19.76936, 69.20112],
+      [19.75945, 69.1977], [19.72467, 69.19417], [19.72709, 69.19194], [19.72101, 69.18917],
+      [19.687, 69.1856], [19.66602, 69.18835], [19.65187, 69.19147], [19.62286, 69.20763],
+      [19.58081, 69.21314], [19.5616, 69.21681], [19.55772, 69.21951], [19.51023, 69.22309],
+      [19.44235, 69.24839], [19.42743, 69.26088], [19.42936, 69.26841], [19.41436, 69.29278],
+      [19.43181, 69.31888], [19.41392, 69.32729], [19.39655, 69.34289], [19.35823, 69.36512],
+      [19.36345, 69.37434], [19.3547, 69.37523], [19.32142, 69.37139], [19.29819, 69.37397],
+      [19.28642, 69.37745], [19.27743, 69.40019], [19.28161, 69.4159], [19.27788, 69.42362],
+      [19.23776, 69.44272], [19.2361, 69.45794], [19.25257, 69.47999], [19.24829, 69.5207],
+      [19.19462, 69.54992], [19.18263, 69.55903], [19.18512, 69.56965], [19.17688, 69.57231],
+      [19.16407, 69.57104], [19.14293, 69.56299], [19.12752, 69.56361], [19.06973, 69.55781],
+      [18.98994, 69.54408], [18.97514, 69.54547], [18.96171, 69.55856], [18.95753, 69.57377],
+      [18.93967, 69.58689], [18.9348, 69.59935], [18.94515, 69.62394], [18.98614, 69.64764],
+      [18.96367, 69.65444], [18.95623, 69.64993]
+    ]
+  }
+];
+
+function v2NormalizeRoadPrefs(raw) {
+  var autoAssigned = true;
+  if (raw && typeof raw.autoAssignedTour === "boolean") {
+    autoAssigned = raw.autoAssignedTour;
+  }
+  var manual = [];
+  if (raw && Array.isArray(raw.manualCorridors)) {
+    for (var i = 0; i < raw.manualCorridors.length; i++) {
+      var cid = String(raw.manualCorridors[i] || "").trim().toLowerCase();
+      if ((cid === "kvaloya" || cid === "malangen" || cid === "lyngen") && manual.indexOf(cid) === -1) {
+        manual.push(cid);
+      }
+    }
+  }
+  return {
+    autoAssignedTour: autoAssigned,
+    manualCorridors: manual
+  };
+}
+
+function v2SaveGuideRoadAlertPrefs(initials, rawPrefs) {
+  var normInit = String(initials || "").trim().toUpperCase();
+  if (!normInit) return null;
+  var normalized = v2NormalizeRoadPrefs(rawPrefs);
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var allPrefs = loadJsonPropObject(ROAD_ALERT_PREFS_PROP_KEY);
+    allPrefs[normInit] = {
+      autoAssignedTour: normalized.autoAssignedTour,
+      manualCorridors: normalized.manualCorridors,
+      updatedAt: new Date().toISOString()
+    };
+    saveJsonPropObject(ROAD_ALERT_PREFS_PROP_KEY, allPrefs);
+  } finally {
+    lock.releaseLock();
+  }
+  return normalized;
+}
+
+function v2GetGuideRoadAlertPrefs(allPrefsMap, initials) {
+  var normInit = String(initials || "").trim().toUpperCase();
+  var entry = allPrefsMap && allPrefsMap[normInit];
+  return v2NormalizeRoadPrefs(entry);
+}
+
+function handleUpdateRoadAlertPrefs(body) {
+  var initials = String((body && body.initials) || "").trim().toUpperCase();
+  if (!initials) {
+    return jsonOut({ status: "error", message: "Missing initials." });
+  }
+  var saved = v2SaveGuideRoadAlertPrefs(initials, body.roadAlertPrefs || {});
+  return jsonOut({
+    status: "success",
+    initials: initials,
+    roadAlertPrefs: saved
+  });
+}
+
+function v2RoadSeverityRank(sev) {
+  var s = String(sev || "").toLowerCase();
+  if (s === "highest") return 4;
+  if (s === "high") return 3;
+  if (s === "medium") return 2;
+  if (s === "low") return 1;
+  return 0;
+}
+
+function v2RoadFormatLabel(roadNum) {
+  var clean = String(roadNum || "").trim().toUpperCase();
+  if (!clean) return "Road";
+  if (clean.indexOf("R") === 0) return "Rv" + clean.slice(1);
+  if (clean.indexOf("F") === 0) return "Fv" + clean.slice(1);
+  return clean;
+}
+
+function v2CleanVegvesenText(raw) {
+  return String(raw || "")
+    .replace(/\|+/g, " · ")
+    .replace(/\s*\n+\s*/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function v2SegDistMeters(px, py, ax, ay, bx, by) {
+  var cosLat = Math.cos((69.6 * Math.PI) / 180);
+  var kx = 111320 * cosLat;
+  var ky = 110574;
+  var x = (px - ax) * kx;
+  var y = (py - ay) * ky;
+  var dx = (bx - ax) * kx;
+  var dy = (by - ay) * ky;
+  var l2 = dx * dx + dy * dy;
+  if (l2 === 0) return Math.sqrt(x * x + y * y);
+  var t = Math.max(0, Math.min(1, (x * dx + y * dy) / l2));
+  var rx = x - t * dx;
+  var ry = y - t * dy;
+  return Math.sqrt(rx * rx + ry * ry);
+}
+
+function v2MinDistToPolylineM(lon, lat, poly) {
+  var best = 1e9;
+  for (var i = 0; i < poly.length - 1; i++) {
+    var d = v2SegDistMeters(lon, lat, poly[i][0], poly[i][1], poly[i + 1][0], poly[i + 1][1]);
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+function v2ExtractGeomPoints(geom) {
+  if (!geom || !geom.type || !Array.isArray(geom.coordinates)) return [];
+  var gtype = geom.type;
+  var coords = geom.coordinates;
+  var pts = [];
+  var i, j, line;
+
+  if (gtype === "Point") {
+    if (typeof coords[0] === "number" && typeof coords[1] === "number") {
+      return [[coords[0], coords[1]]];
+    }
+    return [];
+  }
+  if (gtype === "LineString" || gtype === "MultiPoint") {
+    for (i = 0; i < coords.length; i++) {
+      if (Array.isArray(coords[i]) && typeof coords[i][0] === "number") {
+        pts.push([coords[i][0], coords[i][1]]);
+      }
+    }
+    return pts;
+  }
+  if (gtype === "MultiLineString" || gtype === "Polygon") {
+    for (i = 0; i < coords.length; i++) {
+      line = coords[i];
+      if (!Array.isArray(line)) continue;
+      for (j = 0; j < line.length; j++) {
+        if (Array.isArray(line[j]) && typeof line[j][0] === "number") {
+          pts.push([line[j][0], line[j][1]]);
+        }
+      }
+    }
+    return pts;
+  }
+  return [];
+}
+
+function v2GeometryMatchesCorridor(geometries, corridor, isFerryAlert) {
+  var thresh = (isFerryAlert && corridor.hasFerryCrossing) ? 2500 : 180;
+  for (var g = 0; g < geometries.length; g++) {
+    var geom = geometries[g];
+    var pts = v2ExtractGeomPoints(geom);
+    if (pts.length === 0) continue;
+
+    if (geom.type === "Point" || pts.length <= 3) {
+      for (var p = 0; p < pts.length; p++) {
+        if (v2MinDistToPolylineM(pts[p][0], pts[p][1], corridor.polyline) <= thresh) {
+          return true;
+        }
+      }
+      continue;
+    }
+
+    var step = Math.max(1, Math.floor(pts.length / 25));
+    var sampled = [];
+    for (var s = 0; s < pts.length; s += step) {
+      sampled.push(pts[s]);
+    }
+    var lastPt = pts[pts.length - 1];
+    var prevLast = sampled[sampled.length - 1];
+    if (!prevLast || prevLast[0] !== lastPt[0] || prevLast[1] !== lastPt[1]) {
+      sampled.push(lastPt);
+    }
+
+    var closeCount = 0;
+    for (var c = 0; c < sampled.length; c++) {
+      if (v2MinDistToPolylineM(sampled[c][0], sampled[c][1], corridor.polyline) <= thresh) {
+        closeCount++;
+      }
+    }
+    if (closeCount / sampled.length >= 0.25 || closeCount >= 4) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function v2FetchAndParseVegvesenUrgentAlerts() {
+  var res = UrlFetchApp.fetch(VEGVESEN_WFS_ROADS_URL, {
+    method: "get",
+    headers: {
+      "User-Agent": MET_BRIEFING_UA,
+      Accept: "application/json"
+    },
+    muteHttpExceptions: true
+  });
+  if (res.getResponseCode() !== 200) {
+    Logger.log("Vegvesen WFS HTTP " + res.getResponseCode());
+    return null;
+  }
+
+  var raw = JSON.parse(res.getContentText("UTF-8"));
+  var features = (raw && Array.isArray(raw.features)) ? raw.features : [];
+  var bySit = {};
+
+  for (var i = 0; i < features.length; i++) {
+    var feat = features[i];
+    var props = feat && feat.properties;
+    if (!props) continue;
+    var sid = String(props.situationId || "").trim();
+    if (!sid) continue;
+
+    if (!bySit[sid]) {
+      bySit[sid] = {
+        situationId: sid,
+        version: Number(props.version) || 1,
+        severityRank: v2RoadSeverityRank(props.severity),
+        situationTypes: {},
+        secondaryTypes: {},
+        roadNumber: String(props.roadNumber || "").trim().toUpperCase(),
+        locationDescription: String(props.locationDescription || "").trim(),
+        description: String(props.description || "").trim(),
+        activeNowFlag: Number(props.activePeriodAtLastUpdate) === 1,
+        numPeriods: Number(props.numPeriods) || 0,
+        startTime: String(props.startTime || "").trim(),
+        endTime: String(props.endTime || "").trim(),
+        geometries: []
+      };
+    } else {
+      var m = bySit[sid];
+      m.version = Math.max(m.version, Number(props.version) || 1);
+      m.severityRank = Math.max(m.severityRank, v2RoadSeverityRank(props.severity));
+      if (Number(props.activePeriodAtLastUpdate) === 1) m.activeNowFlag = true;
+      m.numPeriods = Math.max(m.numPeriods, Number(props.numPeriods) || 0);
+      if (!m.roadNumber && props.roadNumber) {
+        m.roadNumber = String(props.roadNumber).trim().toUpperCase();
+      }
+      if (props.description && String(props.description).length > m.description.length) {
+        m.description = String(props.description).trim();
+      }
+    }
+
+    if (props.situationType) {
+      bySit[sid].situationTypes[String(props.situationType).trim()] = true;
+    }
+    if (props.secondaryTypes) {
+      String(props.secondaryTypes).split(",").forEach(function(tok) {
+        var t = tok.trim();
+        if (t) bySit[sid].secondaryTypes[t] = true;
+      });
+    }
+    if (feat.geometry) {
+      bySit[sid].geometries.push(feat.geometry);
+    }
+  }
+
+  var nowMs = Date.now();
+  var sids = Object.keys(bySit);
+  var urgentByCorridor = { kvaloya: {}, malangen: {}, lyngen: {} };
+
+  for (var cIdx = 0; cIdx < VEGVESEN_ROAD_CORRIDORS.length; cIdx++) {
+    var corridor = VEGVESEN_ROAD_CORRIDORS[cIdx];
+    for (var sIdx = 0; sIdx < sids.length; sIdx++) {
+      var sit = bySit[sids[sIdx]];
+      if (sit.roadNumber && corridor.allowedRoads.indexOf(sit.roadNumber) === -1) {
+        continue;
+      }
+
+      var typesArr = Object.keys(sit.situationTypes);
+      var secsArr = Object.keys(sit.secondaryTypes);
+      var typesLower = typesArr.join(" ").toLowerCase();
+      var secsLower = secsArr.join(" ").toLowerCase();
+      var textLower = (sit.locationDescription + " " + sit.description).toLowerCase();
+      var combined = typesLower + " " + secsLower + " " + textLower;
+
+      var isFerry =
+        Boolean(sit.situationTypes.TransitInformation) ||
+        secsLower.indexOf("ferry") !== -1 ||
+        /\b(ferje|ferge)\b/.test(textLower);
+
+      var matched = false;
+      if (
+        isFerry &&
+        corridor.hasFerryCrossing &&
+        (sit.roadNumber === "F91" || /\b(breivikeidet|svensby|ullsfjord)\b/.test(textLower))
+      ) {
+        matched = true;
+      } else if (v2GeometryMatchesCorridor(sit.geometries, corridor, isFerry)) {
+        matched = true;
+      }
+      if (!matched) continue;
+
+      var endMs = sit.endTime ? Date.parse(sit.endTime) : NaN;
+      var startMs = sit.startTime ? Date.parse(sit.startTime) : NaN;
+      var isActiveNow = true;
+      if (isFinite(endMs) && endMs < nowMs - 300000) {
+        isActiveNow = false;
+      } else if (sit.activeNowFlag) {
+        isActiveNow = true;
+      } else if (sit.numPeriods > 0) {
+        isActiveNow = false;
+      } else if (isFinite(startMs) && startMs > nowMs + 600000) {
+        isActiveNow = false;
+      }
+
+      var durationDays = (isFinite(startMs) && isFinite(endMs) && endMs > startMs)
+        ? ((endMs - startMs) / 86400000)
+        : 0;
+
+      var isMaintenanceOnly =
+        Boolean(sit.situationTypes.MaintenanceWorks) &&
+        !sit.situationTypes.WeatherRelatedRoadConditions &&
+        !sit.situationTypes.EnvironmentalObstruction &&
+        !sit.situationTypes.Accident &&
+        !sit.situationTypes.TransitInformation;
+
+      var isConvoy = /\b(kolonne|kolonnekjøring|convoy)\b/.test(combined);
+      var isSlide =
+        Boolean(sit.situationTypes.EnvironmentalObstruction) ||
+        /\b(skred|snøskred|jordskred|steinskred|steinsprang|ras|landslips|rockfalls|avalanches|utglidning)\b/.test(combined);
+      var isAccident =
+        Boolean(sit.situationTypes.Accident) ||
+        Boolean(sit.situationTypes.VehicleObstruction) ||
+        /\b(ulykke|trafikkuhell|kjøretøy stanset|berging)\b/.test(combined);
+      var isWeatherHazard =
+        Boolean(sit.situationTypes.WeatherRelatedRoadConditions) ||
+        /\b(uvær|snøfokk|sterk vind|glatt|isete|slippery|redusert sikt)\b/.test(combined);
+      var isRoadClosed =
+        secsLower.indexOf("roadclosed") !== -1 ||
+        secsLower.indexOf("closedpermanentlyforthewinter") !== -1 ||
+        /\b(vegen er stengt|veg stengt|stengt på grunn av|midlertidig stengt)\b/.test(textLower);
+      var isHeavyOnly = /\b(totalvekt større enn|over 3,5 tonn)\b/.test(textLower);
+
+      var level = null;
+      var badge = "";
+
+      if (isFerry) {
+        var isCancelled = /\b(innstilt|kanseller|stengt)\b/.test(textLower);
+        level = (isCancelled && isActiveNow) ? "critical" : "warning";
+        badge = isCancelled ? (isActiveNow ? "FERRY CANCELLED" : "FERRY SCHEDULED") : "FERRY NOTICE";
+      } else if (isSlide) {
+        level = (isRoadClosed || sit.severityRank >= 3) ? "critical" : "warning";
+        badge = isRoadClosed ? "CLOSED · SLIDE" : "SLIDE / ROCKFALL";
+      } else if (isConvoy) {
+        level = isActiveNow ? "critical" : "warning";
+        badge = "CONVOY DRIVING";
+      } else if (isAccident && isActiveNow) {
+        level = (isRoadClosed || sit.severityRank >= 3) ? "critical" : "warning";
+        badge = isRoadClosed ? "CLOSED · ACCIDENT" : "ACCIDENT";
+      } else if (isRoadClosed && !isHeavyOnly && isActiveNow && !(isMaintenanceOnly && durationDays > 30)) {
+        level = "critical";
+        badge = isWeatherHazard ? "CLOSED · WEATHER" : "ROAD CLOSED";
+      } else if (isWeatherHazard && isActiveNow) {
+        level = "warning";
+        badge = "WEATHER / ROAD";
+      }
+
+      if (!level) continue;
+
+      urgentByCorridor[corridor.id][sit.situationId] = {
+        level: level,
+        badge: badge,
+        road: v2RoadFormatLabel(sit.roadNumber),
+        loc: v2CleanVegvesenText(sit.locationDescription || v2RoadFormatLabel(sit.roadNumber)),
+        desc: v2CleanVegvesenText(sit.description || "")
+      };
+    }
+  }
+
+  return urgentByCorridor;
+}
+
+function v2CorridorsForGuideDayState(guideState) {
+  var list = [];
+  var tours = (guideState && guideState.tours) || [];
+  for (var i = 0; i < tours.length; i++) {
+    var cat = String(tours[i].category || "").toLowerCase();
+    var name = String(tours[i].tourName || "").toLowerCase();
+    var cid = null;
+    if (cat === "hill hike" || cat === "hill_hike" || name.indexOf("hill") !== -1 || name.indexOf("tverrfjell") !== -1 || name.indexOf("rundfjell") !== -1) {
+      cid = "kvaloya";
+    } else if (cat === "coffee trip" || cat === "coffee_snowshoe" || name.indexOf("coffee") !== -1 || name.indexOf("malangen") !== -1) {
+      cid = "malangen";
+    } else if (cat === "lyngen fjord tour" || name.indexOf("lyngen") !== -1 || name.indexOf("fjord") !== -1) {
+      cid = "lyngen";
+    }
+    if (cid && list.indexOf(cid) === -1) {
+      list.push(cid);
+    }
+  }
+  return list;
+}
+
+function checkAndSendVegvesenRoadNotifications() {
+  var now = new Date();
+  var osloHour = parseInt(Utilities.formatDate(now, "Europe/Oslo", "H"), 10);
+  // Respect quiet night hours (22:30-06:00 Oslo)
+  if (osloHour < 6 || osloHour >= 23) return;
+
+  var guidesMap = v2CollectUniqueSubscribedGuides();
+  var guideKeys = Object.keys(guidesMap);
+  if (guideKeys.length === 0) return;
+
+  var currUrgent = v2FetchAndParseVegvesenUrgentAlerts();
+  if (!currUrgent) return;
+
+  var prevState = loadJsonPropObject(ROAD_ALERT_STATE_PROP_KEY);
+  var todayIso = Utilities.formatDate(now, "Europe/Oslo", "yyyy-MM-dd");
+
+  // First run: seed baseline state cleanly without spamming pre-existing notices
+  if (!prevState.initialized || !prevState.activeByCorridor) {
+    saveJsonPropObject(ROAD_ALERT_STATE_PROP_KEY, {
+      initialized: true,
+      updatedAt: now.toISOString(),
+      activeByCorridor: currUrgent
+    });
+    Logger.log("Vegvesen Road Status baseline initialized.");
+    return;
+  }
+
+  var prevByCorridor = prevState.activeByCorridor || {};
+  var eventsToNotify = []; // { corridor, type: 'alert'|'reopened', item? }
+
+  for (var c = 0; c < VEGVESEN_ROAD_CORRIDORS.length; c++) {
+    var corridor = VEGVESEN_ROAD_CORRIDORS[c];
+    var cid = corridor.id;
+    var prevMap = prevByCorridor[cid] || {};
+    var currMap = currUrgent[cid] || {};
+
+    var currIds = Object.keys(currMap);
+    for (var i = 0; i < currIds.length; i++) {
+      var sid = currIds[i];
+      var currItem = currMap[sid];
+      var prevItem = prevMap[sid];
+      var isNew = !prevItem;
+      var isEscalated = Boolean(prevItem && prevItem.level === "warning" && currItem.level === "critical");
+      if (isNew || isEscalated) {
+        eventsToNotify.push({
+          corridor: corridor,
+          type: "alert",
+          item: currItem
+        });
+      }
+    }
+
+    // Check if a previously critical closure/convoy/ferry cancellation cleared and route is now clear of critical blocks
+    var hadPrevCritical = Object.keys(prevMap).some(function(k) { return prevMap[k] && prevMap[k].level === "critical"; });
+    var hasCurrCritical = currIds.some(function(k) { return currMap[k] && currMap[k].level === "critical"; });
+    if (hadPrevCritical && !hasCurrCritical) {
+      eventsToNotify.push({
+        corridor: corridor,
+        type: "reopened"
+      });
+    }
+  }
+
+  // Save updated state right away
+  saveJsonPropObject(ROAD_ALERT_STATE_PROP_KEY, {
+    initialized: true,
+    updatedAt: now.toISOString(),
+    activeByCorridor: currUrgent
+  });
+
+  if (eventsToNotify.length === 0) return;
+
+  var allPrefs = loadJsonPropObject(ROAD_ALERT_PREFS_PROP_KEY);
+  var bundle = v2LoadSheetBundle();
+  var monthIdx = parseInt(Utilities.formatDate(now, "Europe/Oslo", "M"), 10) - 1;
+  var dayNum = parseInt(Utilities.formatDate(now, "Europe/Oslo", "d"), 10);
+  var rowIdx = bundle ? pushFindRowForOsloDate(bundle.values, MONTH_NAMES[monthIdx] || "", dayNum) : -1;
+
+  var assignedCorridorsByGuide = {};
+  if (bundle && rowIdx !== -1) {
+    for (var g = 0; g < guideKeys.length; g++) {
+      var init = guideKeys[g];
+      var gState = v2ExtractRichGuideDayState(
+        bundle.values,
+        bundle.notes,
+        bundle.backgrounds,
+        bundle.fontLines,
+        bundle.commentsByRowCol,
+        rowIdx,
+        bundle.values[1] || [],
+        guidesMap[init]
+      );
+      assignedCorridorsByGuide[init] = v2CorridorsForGuideDayState(gState);
+    }
+  }
+
+  var totalSent = 0;
+  for (var e = 0; e < eventsToNotify.length; e++) {
+    var ev = eventsToNotify[e];
+    var targetCid = ev.corridor.id;
+    var title = "";
+    var body = "";
+
+    if (ev.type === "reopened") {
+      title = "Route Reopened · " + ev.corridor.shortLabel;
+      body = ev.corridor.title + " is open again on Statens vegvesen.";
+    } else {
+      title = ev.item.badge + " · " + ev.corridor.shortLabel;
+      var rawBody = ev.item.loc + (ev.item.desc ? ": " + ev.item.desc : "");
+      body = rawBody.length > 220 ? (rawBody.slice(0, 219) + "…") : rawBody;
+    }
+
+    for (var gk = 0; gk < guideKeys.length; gk++) {
+      var initials = guideKeys[gk];
+      var prefs = v2GetGuideRoadAlertPrefs(allPrefs, initials);
+      var manualMatch = prefs.manualCorridors.indexOf(targetCid) !== -1;
+      var autoList = assignedCorridorsByGuide[initials] || [];
+      var autoMatch = prefs.autoAssignedTour && autoList.indexOf(targetCid) !== -1;
+      if (!manualMatch && !autoMatch) continue;
+
+      var res = v2SendPushToGuideInitials(
+        initials,
+        title,
+        body,
+        "road_status",
+        todayIso,
+        { corridorId: targetCid }
+      );
+      if (res.expoSent > 0 || res.webSent > 0) {
+        totalSent++;
+      }
+    }
+  }
+
+  if (totalSent > 0) {
+    Logger.log("Sent " + totalSent + " Vegvesen road alert notification(s).");
+  }
+}
+
+/**
+ * Run ONCE in Apps Script Editor (or via setupAllV2Triggers) to start 15-minute
+ * Statens vegvesen road status monitoring for subscribed guides.
+ */
+function setupVegvesenRoadTrigger() {
+  var existing = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < existing.length; i++) {
+    if (existing[i].getHandlerFunction() === "checkAndSendVegvesenRoadNotifications") {
+      ScriptApp.deleteTrigger(existing[i]);
+    }
+  }
+  ScriptApp.newTrigger("checkAndSendVegvesenRoadNotifications")
+    .timeBased()
+    .everyMinutes(15)
+    .create();
+  Logger.log("15-minute Statens vegvesen Road Status trigger created.");
+}
+
+/**
+ * Manual test helper in Apps Script Editor: fetches live Statens vegvesen alerts
+ * and logs current urgent conditions + guide notification routing without sending push.
+ */
+function testVegvesenRoadStatusNow() {
+  var urgent = v2FetchAndParseVegvesenUrgentAlerts();
+  Logger.log("Live Vegvesen urgent alerts by corridor:\n" + JSON.stringify(urgent, null, 2));
+  var allPrefs = loadJsonPropObject(ROAD_ALERT_PREFS_PROP_KEY);
+  Logger.log("Saved guide road alert preferences:\n" + JSON.stringify(allPrefs, null, 2));
+}
+
 
 
 

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'to-guides-shell-v4';
+const CACHE_NAME = 'to-guides-shell-v5';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -87,37 +87,44 @@ self.addEventListener('push', (event) => {
   const isTripReport = pushType === 'trip_report';
   const isMorningBriefing = pushType === 'morning_briefing';
   const isScheduleChange = pushType === 'schedule_change';
+  const isRoadStatus = pushType === 'road_status';
 
   const title =
     notif.title ||
     data.title ||
     (isTripReport
       ? 'Post-Trip Report Reminder'
-      : isMorningBriefing
-        ? 'Morning Briefing'
-        : isScheduleChange
-          ? 'Schedule Update'
-          : "Tomorrow's Schedule");
+      : isRoadStatus
+        ? 'Vegvesen Road Alert'
+        : isMorningBriefing
+          ? 'Morning Briefing'
+          : isScheduleChange
+            ? 'Schedule Update'
+            : "Tomorrow's Schedule");
   const body =
     notif.body ||
     data.body ||
     (isTripReport
       ? 'Tap to submit your post-trip report.'
-      : isMorningBriefing
-        ? 'Tap to read your morning briefing and weather prep.'
-        : isScheduleChange
-          ? 'Your schedule was updated. Tap to review.'
-          : 'Tap to view your updated schedule.');
+      : isRoadStatus
+        ? 'Road status changed on your monitored route. Tap to inspect.'
+        : isMorningBriefing
+          ? 'Tap to read your morning briefing and weather prep.'
+          : isScheduleChange
+            ? 'Your schedule was updated. Tap to review.'
+            : 'Tap to view your updated schedule.');
 
   const tag = isTripReport
     ? data.tourKey
       ? `to-guides-trip-report-${data.tourKey}`
       : 'to-guides-trip-report'
-    : isMorningBriefing
-      ? `to-guides-morning-briefing-${data.targetDateIso || 'today'}`
-      : isScheduleChange
-        ? `to-guides-schedule-change-${data.targetDateIso || 'update'}`
-        : 'to-guides-tomorrow-dispatch';
+    : isRoadStatus
+      ? `to-guides-road-status-${data.corridorId || 'route'}`
+      : isMorningBriefing
+        ? `to-guides-morning-briefing-${data.targetDateIso || 'today'}`
+        : isScheduleChange
+          ? `to-guides-schedule-change-${data.targetDateIso || 'update'}`
+          : 'to-guides-tomorrow-dispatch';
 
   event.waitUntil(
     self.registration.showNotification(title, {
@@ -132,6 +139,7 @@ self.addEventListener('push', (event) => {
         dateIso: data.dateIso || data.targetDateIso || '',
         tourIdx: data.tourIdx !== undefined ? String(data.tourIdx) : '',
         tourKey: data.tourKey || '',
+        corridorId: data.corridorId || '',
         openReport: isTripReport ? '1' : '',
       },
     })
@@ -143,6 +151,7 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = event.notification.data || {};
   const isTripReport = data.type === 'trip_report' || data.openReport === '1';
+  const isRoadStatus = data.type === 'road_status';
 
   let targetUrl = '/';
   let clientMessage = null;
@@ -162,6 +171,16 @@ self.addEventListener('notificationclick', (event) => {
       dateIso,
       tourIdx,
       tourKey,
+    };
+  } else if (isRoadStatus) {
+    const corridorId = typeof data.corridorId === 'string' ? data.corridorId : '';
+    const qs = new URLSearchParams();
+    qs.set('openRoadStatus', '1');
+    if (corridorId) qs.set('corridorId', corridorId);
+    targetUrl = `/?${qs.toString()}`;
+    clientMessage = {
+      type: 'OPEN_ROAD_STATUS',
+      corridorId,
     };
   } else {
     const targetDateIso = typeof data.targetDateIso === 'string' ? data.targetDateIso : '';

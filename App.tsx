@@ -54,7 +54,7 @@ import { colors } from './src/theme';
 
 export type RootTabParamList = {
   Schedule: NavigatorScreenParams<ScheduleStackParamList>;
-  Weather: undefined;
+  Weather: { spotId?: string } | undefined;
   Roster: undefined;
   FieldGuide: undefined;
   Settings: undefined;
@@ -281,6 +281,7 @@ function AppShell() {
         try {
           const params = new URLSearchParams(window.location.search);
           const openReportParam = params.get('openReport');
+          const openRoadParam = params.get('openRoadStatus');
           const iso = params.get('targetDateIso');
           if (openReportParam === '1') {
             const dateIso = params.get('dateIso') || iso || '';
@@ -301,6 +302,18 @@ function AppShell() {
             params.delete('targetDateIso');
             params.delete('tourIdx');
             params.delete('tourKey');
+            const qs = params.toString();
+            const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`;
+            window.history.replaceState({}, '', cleanUrl);
+          } else if (openRoadParam === '1') {
+            const corridorId = params.get('corridorId') || '';
+            setPendingNotifData({
+              type: 'road_status',
+              corridorId,
+              _handledAt: Date.now(),
+            });
+            params.delete('openRoadStatus');
+            params.delete('corridorId');
             const qs = params.toString();
             const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`;
             window.history.replaceState({}, '', cleanUrl);
@@ -326,6 +339,7 @@ function AppShell() {
             dateIso?: string;
             tourIdx?: string | number;
             tourKey?: string;
+            corridorId?: string;
           } | null;
           if (msg?.type === 'OPEN_TRIP_REPORT') {
             const parsedIdx =
@@ -340,6 +354,12 @@ function AppShell() {
               dateIso: msg.dateIso || msg.targetDateIso || '',
               tourIdx: Number.isFinite(parsedIdx) && parsedIdx >= 0 ? parsedIdx : undefined,
               tourKey: msg.tourKey || undefined,
+              _handledAt: Date.now(),
+            });
+          } else if (msg?.type === 'OPEN_ROAD_STATUS') {
+            setPendingNotifData({
+              type: 'road_status',
+              corridorId: msg.corridorId || '',
               _handledAt: Date.now(),
             });
           } else if (msg?.type === 'OPEN_SCHEDULE_DATE') {
@@ -382,6 +402,23 @@ function AppShell() {
 
     const data = pendingNotifData;
     setPendingNotifData(null);
+
+    if (data.type === 'road_status') {
+      const cid = typeof data.corridorId === 'string' ? data.corridorId : '';
+      const spotId =
+        cid === 'malangen'
+          ? 'coffee-malangen'
+          : cid === 'lyngen'
+            ? 'lyngen-fjord'
+            : cid === 'kvaloya'
+              ? 'tverrfjellet'
+              : undefined;
+      navRef.navigate('MainTabs', {
+        screen: 'Weather',
+        params: spotId ? { spotId } : undefined,
+      });
+      return;
+    }
 
     if (data.tourKey || data.openReport === true || data.type === 'trip_report') {
       const parsedDate =

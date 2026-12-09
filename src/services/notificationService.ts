@@ -9,6 +9,7 @@ import type {
   GuideAssignment,
   GuideProfile,
 } from './googleSheetsService';
+import { loadRoadAlertPreferences } from './roadStatusService';
 import type { SubmittedTripReportRecord } from './tripReportService';
 
 const ASKED_NOTIF_KEY = 'pref:asked_notifications_v1';
@@ -40,7 +41,7 @@ if (Platform.OS !== 'web') {
   });
 }
 
-async function ensureNotificationPermission(): Promise<boolean> {
+async function ensureNotificationPermission(interactive = false): Promise<boolean> {
   if (Platform.OS === 'web') return false;
   try {
     const existing = await Notifications.getPermissionsAsync();
@@ -54,9 +55,11 @@ async function ensureNotificationPermission(): Promise<boolean> {
       return true;
     }
 
-    const alreadyAsked = await AsyncStorage.getItem(ASKED_NOTIF_KEY);
-    if (alreadyAsked === 'true') {
-      return false;
+    if (!interactive) {
+      const alreadyAsked = await AsyncStorage.getItem(ASKED_NOTIF_KEY);
+      if (alreadyAsked === 'true') {
+        return false;
+      }
     }
 
     await AsyncStorage.setItem(ASKED_NOTIF_KEY, 'true');
@@ -89,7 +92,8 @@ export async function isServerPushRegistered(): Promise<boolean> {
 
 export async function registerDeviceForPushDispatch(
   profile: GuideProfile,
-  force = false
+  force = false,
+  interactive = false
 ): Promise<boolean> {
   if (Platform.OS === 'web') return false;
   try {
@@ -97,7 +101,7 @@ export async function registerDeviceForPushDispatch(
     const cleanName = profile.fullName.trim();
     if (!cleanInitials || !cleanName) return false;
 
-    const granted = await ensureNotificationPermission();
+    const granted = await ensureNotificationPermission(interactive);
     if (!granted) return false;
 
     const tokenResp = await Notifications.getExpoPushTokenAsync({
@@ -126,6 +130,8 @@ export async function registerDeviceForPushDispatch(
       } catch {}
     }
 
+    const roadAlertPrefs = await loadRoadAlertPreferences();
+
     const res = await fetch(CONFIG.sheet.scriptUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -135,6 +141,7 @@ export async function registerDeviceForPushDispatch(
         initials: cleanInitials,
         fullName: cleanName,
         contractType: profile.contractType,
+        roadAlertPrefs,
       }),
     });
 

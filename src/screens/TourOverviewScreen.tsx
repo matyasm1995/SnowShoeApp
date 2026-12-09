@@ -36,6 +36,7 @@ import {
 } from 'lucide-react-native';
 
 import { LyngenTourCompanion } from '../components/LyngenTourCompanion';
+import { TourRoadStatusBanner } from '../components/RoadStatusCard';
 import { TripReportModal } from '../components/TripReportModal';
 import { WeatherAlertModal } from '../components/WeatherAlertModal';
 import { WeatherIcon } from '../components/WeatherIcon';
@@ -806,6 +807,9 @@ export function TourOverviewScreen() {
           </View>
         </Pressable>
       ) : null}
+
+      {/* 7b. Live Statens vegvesen Driving Corridor Status (Kvaløya / Malangen / Lyngen) */}
+      <TourRoadStatusBanner routeId={activeRoute.id} />
 
       {/* 8. Lyngen Loop Companion OR GPS Tracking & GPX Export */}
       {activeRoute.id === 'lyngen-fjord' ? (

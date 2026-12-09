@@ -25,6 +25,7 @@ import {
 import { BugReportModal } from '../components/BugReportModal';
 import { CompanyManualModal } from '../components/CompanyManualModal';
 import { GuideManualModal } from '../components/GuideManualModal';
+import { RoadAlertSettingsCard } from '../components/RoadStatusCard';
 import { CONFIG } from '../config';
 import { useActiveTour } from '../context/ActiveTourContext';
 import { useTracking } from '../context/TrackingContext';
@@ -418,6 +419,9 @@ export function SettingsScreen() {
           {webPushMessage ? <Text style={styles.webPushFeedback}>{webPushMessage}</Text> : null}
         </View>
       ) : null}
+
+      {/* 4c. Vegvesen Road Status Notification Switches (Auto Assigned Tour vs Manual Routes) */}
+      <RoadAlertSettingsCard />
 
       {/* 5. Tromsø Outdoor Company Guide Manual */}
       <Pressable

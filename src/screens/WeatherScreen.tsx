@@ -28,12 +28,14 @@ import {
   X,
 } from 'lucide-react-native';
 
+import { RoadStatusCard } from '../components/RoadStatusCard';
 import { WeatherAlertModal } from '../components/WeatherAlertModal';
 import { WeatherIcon } from '../components/WeatherIcon';
 import { WindCompass } from '../components/WindCompass';
 import { CONFIG } from '../config';
 import { useActiveTour } from '../context/ActiveTourContext';
 import type { ElevationMode } from '../data/locations';
+import { corridorIdForWeatherSpotId } from '../data/roadRoutes';
 import {
   SANDNESSUNDBRUA_GUST_WARNING_MS,
   SANDNESSUNDBRUA_POINT,
@@ -1001,6 +1003,9 @@ export function WeatherScreen() {
         </View>
         <Text style={styles.freezingValue}>{freezingValueLabel}</Text>
       </View>
+
+      {/* 10. Statens vegvesen Live Road Status & Route Notification Switches */}
+      <RoadStatusCard focusCorridorId={corridorIdForWeatherSpotId(activeSpot.id)} />
 
       {/* Add / Edit Custom Weather Point Modal */}
       <Modal

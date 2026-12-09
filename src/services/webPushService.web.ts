@@ -4,6 +4,7 @@ import { getMessaging, getToken, isSupported } from 'firebase/messaging';
 
 import { CONFIG } from '../config';
 import type { GuideProfile } from './googleSheetsService';
+import { loadRoadAlertPreferences } from './roadStatusService';
 
 export type WebPushStatus =
   | 'unsupported'
@@ -161,6 +162,8 @@ async function registerTokenWithAppsScript(
     } catch {}
   }
 
+  const roadAlertPrefs = await loadRoadAlertPreferences();
+
   const res = await fetch(CONFIG.sheet.scriptUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -170,6 +173,7 @@ async function registerTokenWithAppsScript(
       initials: cleanInitials,
       fullName: cleanName,
       contractType: profile.contractType,
+      roadAlertPrefs,
     }),
   });
 
