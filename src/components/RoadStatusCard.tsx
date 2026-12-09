@@ -12,7 +12,6 @@ import {
 import {
   AlertTriangle,
   Bell,
-  BellOff,
   Car,
   CheckCircle2,
   ChevronDown,
@@ -133,48 +132,37 @@ function useRoadStatusState() {
     [profile]
   );
 
-  const toggleAutoAssigned = useCallback(() => {
-    void updatePrefs({
-      ...prefs,
-      autoAssignedTour: !prefs.autoAssignedTour,
-    });
-  }, [prefs, updatePrefs]);
-
   const allManualOn = prefs.manualCorridors.length === ALL_ROAD_CORRIDOR_IDS.length;
+  const autoOnlyOn = prefs.autoAssignedTour && !allManualOn;
+
+  const toggleAutoAssigned = useCallback(() => {
+    void updatePrefs(
+      autoOnlyOn
+        ? { autoAssignedTour: false, manualCorridors: [] }
+        : { autoAssignedTour: true, manualCorridors: [] }
+    );
+  }, [autoOnlyOn, updatePrefs]);
 
   const toggleAllManual = useCallback(() => {
-    void updatePrefs({
-      ...prefs,
-      manualCorridors: allManualOn ? [] : [...ALL_ROAD_CORRIDOR_IDS],
-    });
-  }, [allManualOn, prefs, updatePrefs]);
-
-  const toggleCorridorManual = useCallback(
-    (corridorId: RoadCorridorId) => {
-      const exists = prefs.manualCorridors.includes(corridorId);
-      const nextManual = exists
-        ? prefs.manualCorridors.filter((id) => id !== corridorId)
-        : [...prefs.manualCorridors, corridorId];
-      void updatePrefs({
-        ...prefs,
-        manualCorridors: nextManual,
-      });
-    },
-    [prefs, updatePrefs]
-  );
+    void updatePrefs(
+      allManualOn
+        ? { autoAssignedTour: false, manualCorridors: [] }
+        : { autoAssignedTour: false, manualCorridors: [...ALL_ROAD_CORRIDOR_IDS] }
+    );
+  }, [allManualOn, updatePrefs]);
 
   return {
     snapshot,
     loading,
     refreshing,
     prefs,
+    autoOnlyOn,
     allManualOn,
     todayCorridors: assignedCorridors,
     isViewingToday,
     reload,
     toggleAutoAssigned,
     toggleAllManual,
-    toggleCorridorManual,
   };
 }
 
@@ -213,14 +201,13 @@ export function RoadStatusCard({ focusCorridorId = null }: RoadStatusCardProps) 
     snapshot,
     loading,
     refreshing,
-    prefs,
+    autoOnlyOn,
     allManualOn,
     todayCorridors,
     isViewingToday,
     reload,
     toggleAutoAssigned,
     toggleAllManual,
-    toggleCorridorManual,
   } = useRoadStatusState();
 
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
@@ -300,22 +287,22 @@ export function RoadStatusCard({ focusCorridorId = null }: RoadStatusCardProps) 
         <View style={styles.notifPillsRow}>
           <Pressable
             accessibilityRole="switch"
-            accessibilityState={{ checked: prefs.autoAssignedTour }}
+            accessibilityState={{ checked: autoOnlyOn }}
             onPress={toggleAutoAssigned}
             style={({ pressed }) => [
               styles.modePill,
-              prefs.autoAssignedTour && styles.modePillAutoActive,
+              autoOnlyOn && styles.modePillAutoActive,
               pressed && styles.pressed,
             ]}
           >
             <Bell
-              color={prefs.autoAssignedTour ? colors.ice : colors.textSecondary}
+              color={autoOnlyOn ? colors.ice : colors.textSecondary}
               size={13}
             />
             <Text
               style={[
                 styles.modePillText,
-                prefs.autoAssignedTour && styles.modePillTextAutoActive,
+                autoOnlyOn && styles.modePillTextAutoActive,
               ]}
             >
               Auto: Assigned Tour
@@ -360,10 +347,7 @@ export function RoadStatusCard({ focusCorridorId = null }: RoadStatusCardProps) 
         {orderedCorridors.map((corridor) => {
           const status: CorridorRoadStatus | undefined = snapshot?.corridors[corridor.id];
           const palette = roadLevelPalette(status?.overallLevel ?? 'open');
-          const isManualOn = prefs.manualCorridors.includes(corridor.id);
           const isAssignedToday = todayCorridors.includes(corridor.id);
-          const isAutoMonitoring = prefs.autoAssignedTour && isAssignedToday;
-          const isNotifActive = isManualOn || isAutoMonitoring;
           const isFocused = focusCorridorId === corridor.id;
           const expanded = Boolean(expandedIds[corridor.id]);
           const totalAlerts = status?.allAlerts.length ?? 0;
@@ -378,12 +362,12 @@ export function RoadStatusCard({ focusCorridorId = null }: RoadStatusCardProps) 
                 status?.overallLevel === 'warning' && styles.corridorBoxWarning,
               ]}
             >
-              <View style={styles.corridorTopRow}>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => toggleExpand(corridor.id)}
-                  style={styles.corridorMainPress}
-                >
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => toggleExpand(corridor.id)}
+                style={styles.corridorTopRow}
+              >
+                <View style={styles.corridorMainPress}>
                   <View style={styles.corridorTitleRow}>
                     <Text style={styles.corridorTitle} numberOfLines={1}>
                       {corridor.title}
@@ -422,62 +406,16 @@ export function RoadStatusCard({ focusCorridorId = null }: RoadStatusCardProps) 
                       {corridor.roadsLabel} · {corridor.distanceLabel}
                     </Text>
                   </View>
-                </Pressable>
-
-                <View style={styles.corridorRightActions}>
-                  <Pressable
-                    accessibilityRole="switch"
-                    accessibilityLabel={`Toggle road notifications for ${corridor.title}`}
-                    accessibilityState={{ checked: isManualOn }}
-                    hitSlop={6}
-                    onPress={() => toggleCorridorManual(corridor.id)}
-                    style={({ pressed }) => [
-                      styles.bellBtn,
-                      isManualOn
-                        ? styles.bellBtnManualOn
-                        : isAutoMonitoring
-                          ? styles.bellBtnAutoOn
-                          : styles.bellBtnOff,
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    {isNotifActive ? (
-                      <Bell
-                        color={isManualOn ? colors.background : colors.ice}
-                        size={15}
-                      />
-                    ) : (
-                      <BellOff color={colors.textSecondary} size={15} />
-                    )}
-                    <Text
-                      style={[
-                        styles.bellBtnLabel,
-                        isManualOn
-                          ? styles.bellBtnLabelManualOn
-                          : isAutoMonitoring
-                            ? styles.bellBtnLabelAutoOn
-                            : styles.bellBtnLabelOff,
-                      ]}
-                    >
-                      {isManualOn ? 'ON' : isAutoMonitoring ? 'AUTO' : 'OFF'}
-                    </Text>
-                  </Pressable>
-
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={expanded ? 'Collapse road details' : 'Expand road details'}
-                    hitSlop={6}
-                    onPress={() => toggleExpand(corridor.id)}
-                    style={styles.chevronBtn}
-                  >
-                    {expanded ? (
-                      <ChevronUp color={colors.textSecondary} size={17} />
-                    ) : (
-                      <ChevronDown color={colors.textSecondary} size={17} />
-                    )}
-                  </Pressable>
                 </View>
-              </View>
+
+                <View style={styles.chevronBtn}>
+                  {expanded ? (
+                    <ChevronUp color={colors.textSecondary} size={17} />
+                  ) : (
+                    <ChevronDown color={colors.textSecondary} size={17} />
+                  )}
+                </View>
+              </Pressable>
 
               {/* Always surface urgent closures/convoys/ferry alerts even when collapsed */}
               {!expanded && status && status.urgentAlerts.length > 0 ? (
@@ -541,12 +479,7 @@ export function RoadStatusCard({ focusCorridorId = null }: RoadStatusCardProps) 
  */
 export function TourRoadStatusBanner({ routeId }: { routeId: string }) {
   const corridorId = corridorIdForRouteId(routeId);
-  const {
-    snapshot,
-    prefs,
-    todayCorridors,
-    toggleCorridorManual,
-  } = useRoadStatusState();
+  const { snapshot } = useRoadStatusState();
   const [expanded, setExpanded] = useState(false);
 
   if (!corridorId) return null;
@@ -554,9 +487,6 @@ export function TourRoadStatusBanner({ routeId }: { routeId: string }) {
   const corridor = getRoadCorridorById(corridorId);
   const status = snapshot?.corridors[corridorId];
   const palette = roadLevelPalette(status?.overallLevel ?? 'open');
-  const isManualOn = prefs.manualCorridors.includes(corridorId);
-  const isAutoOn = prefs.autoAssignedTour && todayCorridors.includes(corridorId);
-  const isNotifActive = isManualOn || isAutoOn;
   const hasUrgent = Boolean(status && status.urgentAlerts.length > 0);
 
   return (
@@ -569,12 +499,12 @@ export function TourRoadStatusBanner({ routeId }: { routeId: string }) {
         },
       ]}
     >
-      <View style={styles.tourBannerTop}>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => setExpanded((v) => !v)}
-          style={styles.tourBannerLeft}
-        >
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => setExpanded((v) => !v)}
+        style={styles.tourBannerTop}
+      >
+        <View style={styles.tourBannerLeft}>
           {hasUrgent ? (
             <AlertTriangle color={palette.color} size={19} />
           ) : (
@@ -593,58 +523,16 @@ export function TourRoadStatusBanner({ routeId }: { routeId: string }) {
               {corridor.fromToLabel}
             </Text>
           </View>
-        </Pressable>
-
-        <View style={styles.corridorRightActions}>
-          <Pressable
-            accessibilityRole="switch"
-            accessibilityLabel={`Toggle road alerts for ${corridor.title}`}
-            accessibilityState={{ checked: isManualOn }}
-            hitSlop={6}
-            onPress={() => toggleCorridorManual(corridorId)}
-            style={({ pressed }) => [
-              styles.bellBtn,
-              isManualOn
-                ? styles.bellBtnManualOn
-                : isAutoOn
-                  ? styles.bellBtnAutoOn
-                  : styles.bellBtnOff,
-              pressed && styles.pressed,
-            ]}
-          >
-            {isNotifActive ? (
-              <Bell color={isManualOn ? colors.background : colors.ice} size={14} />
-            ) : (
-              <BellOff color={colors.textSecondary} size={14} />
-            )}
-            <Text
-              style={[
-                styles.bellBtnLabel,
-                isManualOn
-                  ? styles.bellBtnLabelManualOn
-                  : isAutoOn
-                    ? styles.bellBtnLabelAutoOn
-                    : styles.bellBtnLabelOff,
-              ]}
-            >
-              {isManualOn ? 'ON' : isAutoOn ? 'AUTO' : 'OFF'}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            accessibilityRole="button"
-            hitSlop={6}
-            onPress={() => setExpanded((v) => !v)}
-            style={styles.chevronBtn}
-          >
-            {expanded ? (
-              <ChevronUp color={colors.textSecondary} size={17} />
-            ) : (
-              <ChevronDown color={colors.textSecondary} size={17} />
-            )}
-          </Pressable>
         </View>
-      </View>
+
+        <View style={styles.chevronBtn}>
+          {expanded ? (
+            <ChevronUp color={colors.textSecondary} size={17} />
+          ) : (
+            <ChevronDown color={colors.textSecondary} size={17} />
+          )}
+        </View>
+      </Pressable>
 
       {!expanded && hasUrgent && status ? (
         <Pressable onPress={() => setExpanded(true)} style={styles.urgentPreviewWrap}>
@@ -680,18 +568,21 @@ export function TourRoadStatusBanner({ routeId }: { routeId: string }) {
 }
 
 /**
- * Dedicated settings panel for SettingsScreen so guides can configure
- * Auto (Assigned Tour) vs Manual switches for all 3 routes in Preferences as well.
+ * Simplified settings panel for SettingsScreen: Auto (Assigned Tour) or All Tours (tap again to turn off).
  */
 export function RoadAlertSettingsCard() {
   const {
-    prefs,
+    autoOnlyOn,
     allManualOn,
-    todayCorridors,
     toggleAutoAssigned,
     toggleAllManual,
-    toggleCorridorManual,
   } = useRoadStatusState();
+
+  const statusSummary = allManualOn
+    ? 'Monitoring all 3 routes: Kvaløya (Fv862), Malangen (Fv858), and Lyngen Loop.'
+    : autoOnlyOn
+      ? 'Automatically monitors the route for your assigned tour each day (Kvaløya, Malangen, or Lyngen).'
+      : 'Road push notifications are off. Tap either option above to enable.';
 
   return (
     <View style={[sharedStyles.card, styles.settingsCard]}>
@@ -706,23 +597,23 @@ export function RoadAlertSettingsCard() {
       <View style={styles.notifPillsRow}>
         <Pressable
           accessibilityRole="switch"
-          accessibilityState={{ checked: prefs.autoAssignedTour }}
+          accessibilityState={{ checked: autoOnlyOn }}
           onPress={toggleAutoAssigned}
           style={({ pressed }) => [
             touchTarget,
             styles.settingsModeBtn,
-            prefs.autoAssignedTour && styles.modePillAutoActive,
+            autoOnlyOn && styles.modePillAutoActive,
             pressed && styles.pressed,
           ]}
         >
           <Bell
-            color={prefs.autoAssignedTour ? colors.ice : colors.textSecondary}
+            color={autoOnlyOn ? colors.ice : colors.textSecondary}
             size={16}
           />
           <Text
             style={[
               styles.settingsModeText,
-              prefs.autoAssignedTour && styles.modePillTextAutoActive,
+              autoOnlyOn && styles.modePillTextAutoActive,
             ]}
           >
             Auto (Assigned Tour)
@@ -750,65 +641,12 @@ export function RoadAlertSettingsCard() {
               allManualOn && styles.modePillTextManualActive,
             ]}
           >
-            Manual: All Tours
+            All Tours
           </Text>
         </Pressable>
       </View>
 
-      <View style={styles.settingsRouteList}>
-        {ROAD_CORRIDORS.map((corridor) => {
-          const isManualOn = prefs.manualCorridors.includes(corridor.id);
-          const isAutoOn = prefs.autoAssignedTour && todayCorridors.includes(corridor.id);
-          return (
-            <Pressable
-              key={corridor.id}
-              accessibilityRole="switch"
-              accessibilityState={{ checked: isManualOn }}
-              onPress={() => toggleCorridorManual(corridor.id)}
-              style={({ pressed }) => [
-                styles.settingsRouteRow,
-                isManualOn && styles.settingsRouteRowActive,
-                pressed && styles.pressed,
-              ]}
-            >
-              <View style={styles.settingsRouteCopy}>
-                <Text style={styles.corridorTitle}>{corridor.title}</Text>
-                <Text style={styles.corridorSub} numberOfLines={1}>
-                  {corridor.fromToLabel}
-                </Text>
-              </View>
-              <View
-                style={[
-                  styles.bellBtn,
-                  isManualOn
-                    ? styles.bellBtnManualOn
-                    : isAutoOn
-                      ? styles.bellBtnAutoOn
-                      : styles.bellBtnOff,
-                ]}
-              >
-                {isManualOn || isAutoOn ? (
-                  <Bell color={isManualOn ? colors.background : colors.ice} size={14} />
-                ) : (
-                  <BellOff color={colors.textSecondary} size={14} />
-                )}
-                <Text
-                  style={[
-                    styles.bellBtnLabel,
-                    isManualOn
-                      ? styles.bellBtnLabelManualOn
-                      : isAutoOn
-                        ? styles.bellBtnLabelAutoOn
-                        : styles.bellBtnLabelOff,
-                  ]}
-                >
-                  {isManualOn ? 'ON' : isAutoOn ? 'AUTO' : 'OFF'}
-                </Text>
-              </View>
-            </Pressable>
-          );
-        })}
-      </View>
+      <Text style={styles.settingsStatusLine}>{statusSummary}</Text>
     </View>
   );
 }
@@ -1203,26 +1041,10 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
-  settingsRouteList: {
-    gap: 8,
-  },
-  settingsRouteRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    padding: 11,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: '#0E1014',
-  },
-  settingsRouteRowActive: {
-    borderColor: colors.accent,
-  },
-  settingsRouteCopy: {
-    flex: 1,
-    gap: 2,
+  settingsStatusLine: {
+    color: colors.textSecondary,
+    fontSize: 12,
+    lineHeight: 17,
   },
   pressed: {
     opacity: 0.75,
