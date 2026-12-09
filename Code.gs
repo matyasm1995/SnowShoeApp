@@ -3232,8 +3232,9 @@ function v2BuildBriefingHighlights(guideState, env) {
   var selected = v2SelectBriefingWeather(guideState, env);
   var isMountain = selected.isMountain;
   var wx = selected.wx;
+  var hasOutdoorGuidedTour = guideState.tours.some(function(t) { return !t.isDriverOnly; });
 
-  if (wx) {
+  if (wx && hasOutdoorGuidedTour) {
     var effWind = Math.max(wx.maxWindMs || 0, (wx.maxGustMs || 0) * 0.75);
     if (wx.minTempC <= -8 || (wx.minTempC <= -3 && effWind >= 8)) {
       tags.push("Goggles & Extra Gloves");
@@ -3273,6 +3274,7 @@ function v2ComposeSmartRulesMorningBriefing(guideState, env, dateIso, subscriber
 
   var guidedTours = guideState.tours.filter(function(t) { return !t.isDriverOnly; });
   var driverTours = guideState.tours.filter(function(t) { return t.isDriverOnly; });
+  var hasOutdoorGuidedTour = guidedTours.length > 0;
 
   if (guidedTours.length > 0 || driverTours.length > 0) {
     var parts = [];
@@ -3312,11 +3314,13 @@ function v2ComposeSmartRulesMorningBriefing(guideState, env, dateIso, subscriber
           ? "breezy (" + Math.round(wx.maxWindMs) + " m/s)"
           : "light wind";
     var prep = [];
-    if (wx.minTempC <= -10 || (wx.minTempC <= -6 && effWind >= 8)) {
-      prep.push("goggles and extra warm layers");
-    }
-    if (wx.totalPrecipMm >= 1.5 && wx.maxTempC >= 0) {
-      prep.push("waterproof shell");
+    if (hasOutdoorGuidedTour) {
+      if (wx.minTempC <= -10 || (wx.minTempC <= -6 && effWind >= 8)) {
+        prep.push("goggles and extra warm layers");
+      }
+      if (wx.totalPrecipMm >= 1.5 && wx.maxTempC >= 0) {
+        prep.push("waterproof shell");
+      }
     }
     var prepStr = prep.length > 0 ? " — pack " + prep.join(" and ") : "";
     sentences.push("On " + selected.weatherArea + ": " + skyPart + tempPart + " with " + windPart + prepStr + ".");
@@ -3395,10 +3399,13 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
     return item;
   });
 
+  var hasOutdoorGuidedTour = guideState.tours.some(function(t) { return !t.isDriverOnly; });
   var contextObj = {
     guideFirstName: String(subscriber.fullName || subscriber.initials || "Guide").split(" ")[0],
     date: dateIso,
     duty: guideState.duty,
+    isRentalCenter: !!guideState.inRental,
+    hasOutdoorGuidedTour: hasOutdoorGuidedTour,
     tours: tripFacts,
     guideNotesColumnL: guideState.guideNotesColL || "",
     weatherArea: selected.weatherArea,
@@ -3416,17 +3423,19 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
     "Write a lively, genuinely useful 3–4 sentence message (max 380 characters, plain text, NO markdown, NO bullet points) using ONLY the facts in this JSON:\n" +
     contextJson + "\n\n" +
     "Style & accuracy rules:\n" +
+    "- CRITICAL VOICE RULE: ALWAYS address the guide directly in the second person ('you' / 'your', e.g. 'Morning Michal! You are at the Rental Center today...'). NEVER use first-person pronouns ('I', 'me', 'my', 'we', 'our', 'us') anywhere in the message — never speak as the guide or say 'we have' / 'for us'.\n" +
     "- Sound warm, sharp, and human — never robotic or list-like. NEVER mention the date string, NEVER say 'on tour duty', NEVER read raw field names or raw millimeter decimals like '7.5 mm' (say 'steady rain', 'light snow showers', 'sleet', etc.).\n" +
     "- ALWAYS refer to the exact forecast location from weatherArea (e.g. 'Kvaløya summits' / 'Tverrfjellet & Rundfjellet', 'Malangen', or 'Tromsøya'). NEVER say 'Tromsøya' when weatherArea is Kvaløya or Malangen! If summitBreakdown is present and one summit is noticeably calmer/warmer than the other, you may briefly note that.\n" +
     "- CRITICAL: Clearly separate guided tours (role='guide') from driver-only duties (role='driver_only')! When role='driver_only', explicitly state they are ONLY driving (including direction like 'driving down' or 'driving up' from drivingTask) so it never sounds like they are guiding that trip.\n" +
     "- Keep start times, guest counts, and vehicles exact (e.g. 'Caravelle 3/4'). Skip vehicle if 'unspecified' and skip guest count if 0.\n" +
     "- Give a vivid, useful weather picture: mention sky/clouds or snow/sleet/rain (from weather.sky), morning-to-afternoon temperature trend if it shifts noticeably (using morningTempC & afternoonTempC, rounded to whole °C), wind/gust feel, and what that means for snow/tracks/visibility.\n" +
-    "- Do NOT give guide clothing or layering advice in normal winter weather. ONLY mention clothing/gear if there is rain/sleet/wet weather (precip > 0.5 mm above 0°C -> waterproof shell) or extra cold (<= -10°C or harsh wind chill -> goggles & extra warm gloves/layers).\n" +
+    "- Clothing & gear rule: If hasOutdoorGuidedTour is false (e.g. Rental Center / base shift indoors or driver-only shift), NEVER tell the guide to wear or pack a jacket, waterproof shell, goggles, or outdoor clothing — just briefly note the weather outside as shop/customer context. If hasOutdoorGuidedTour is true, do NOT give clothing advice in normal winter weather; ONLY mention gear if there is rain/sleet/wet weather (precip > 0.5 mm above 0°C -> waterproof shell) or extra cold (<= -10°C or harsh wind chill -> goggles & extra warm gloves/layers).\n" +
     "- Mention Kvaløya bridge gusts ONLY if >= 18 m/s on a mountain trip, and avalanche danger ONLY if >= 3.\n" +
     "- Weave in any useful cellComments, cellNote, or guideNotesColumnL naturally.\n\n" +
     "Good examples:\n" +
     "- 'Morning Michal! Busy ski day ahead: you are guiding the 09:00 trip (8 pax) and 13:30 afternoon (5 pax), plus just driving down for the 14:15 HG ski and snowshoe trips (2 pax each). Tromsøya starts crisp at -3°C under partly cloudy skies before warming near +2°C with light winds, so expect firmer morning tracks softening up later. Heads up: new guides training AM!'\n" +
-    "- 'Morning Heli! You are guiding the 09:30 Hill Hike with 2 guests in Caravelle 3/4. Up on the Kvaløya summits (Tverrfjellet & Rundfjellet) expect sleet/wet snow around 0°C with 5–7 m/s winds — Rundfjellet looks slightly calmer, and definitely pack a waterproof shell today.'";
+    "- 'Morning Heli! You are guiding the 09:30 Hill Hike with 2 guests in Caravelle 3/4. Up on the Kvaløya summits (Tverrfjellet & Rundfjellet) expect sleet/wet snow around 0°C with 5–7 m/s winds — Rundfjellet looks slightly calmer, and definitely pack a waterproof shell today.'\n" +
+    "- 'Morning Michal! You are at the Rental Center today with no guided tours on your schedule. Outside on Tromsøya expect overcast skies, steady sleet around 0°C, and light winds up to 7 m/s — messy trail conditions, so expect plenty of weather questions at the counter. Have a smooth shift!'";
 
   var modelsToTry = GEMINI_MODELS.slice();
   var triedAutoDiscover = false;
@@ -3502,6 +3511,11 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
         // Reject accidentally truncated output that doesn't end cleanly
         if (!/[.!?"]$/.test(cleanMsg)) {
           Logger.log("Gemini " + modelName + " truncated output: " + cleanMsg);
+          continue;
+        }
+        // Reject first-person pronoun slips ("I am...", "we have...", "for us...")
+        if (/\b(I am|I'm|I’m|I have|I've|I’ve|we have|we're|we’re|we are|for us|with us|on us|our shift|our day|my shift|my day)\b/i.test(cleanMsg)) {
+          Logger.log("Gemini " + modelName + " rejected first-person pronoun slip: " + cleanMsg);
           continue;
         }
         return {

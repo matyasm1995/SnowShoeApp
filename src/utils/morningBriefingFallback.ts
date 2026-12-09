@@ -96,22 +96,25 @@ export function composeLocalMorningBriefing(
           ? `windy (${Math.round(wind ?? effectiveWind)} m/s)`
           : 'light wind';
 
+    const hasOutdoorGuidedTour = input.tours.some((t) => !t.isDriverOnly);
     const gearTips: string[] = [];
-    if (minT <= -8 || (minT <= -3 && effectiveWind >= 8)) {
-      gearTips.push('goggles and extra warm gloves');
-      highlights.push('Goggles & Extra Gloves');
-    } else if (minT <= -2 && effectiveWind >= 6) {
-      gearTips.push('windproof layer and spare gloves');
-      highlights.push('Windproof + Spare Gloves');
-    }
+    if (hasOutdoorGuidedTour) {
+      if (minT <= -8 || (minT <= -3 && effectiveWind >= 8)) {
+        gearTips.push('goggles and extra warm gloves');
+        highlights.push('Goggles & Extra Gloves');
+      } else if (minT <= -2 && effectiveWind >= 6) {
+        gearTips.push('windproof layer and spare gloves');
+        highlights.push('Windproof + Spare Gloves');
+      }
 
-    if (precip >= 1.5 && (maxT ?? minT) >= 0) {
-      gearTips.push('waterproof shell (wet snow/rain)');
-      highlights.push('Waterproof Shell');
-    } else if (precip >= 2 && (maxT ?? minT) < 0) {
-      gearTips.push('goggles for snowfall');
-      if (!highlights.includes('Goggles & Extra Gloves')) {
-        highlights.push('Snowfall · Goggles');
+      if (precip >= 1.5 && (maxT ?? minT) >= 0) {
+        gearTips.push('waterproof shell (wet snow/rain)');
+        highlights.push('Waterproof Shell');
+      } else if (precip >= 2 && (maxT ?? minT) < 0) {
+        gearTips.push('goggles for snowfall');
+        if (!highlights.includes('Goggles & Extra Gloves')) {
+          highlights.push('Snowfall · Goggles');
+        }
       }
     }
 
