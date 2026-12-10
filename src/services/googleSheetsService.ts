@@ -1496,10 +1496,10 @@ export interface ParsedTourCellRoles {
 }
 
 const DRIVER_CLAUSE_REGEX =
-  /([A-Za-zÆØÅæøå]{2,}(?:\s*(?:\/|\+|&)\s*[A-Za-zÆØÅæøå]{2,})*)\s+(?:\b(?:drives?|driver|driving)\b(?:\s+\b(up|down)\b)?|\b(up|down)\b)(?:\s*(?:&|\/|\+|and)\s*\b(up|down)\b)?/gi;
+  /([A-Za-zÆØÅæøå]{2,}(?:\s*\/\s*[A-Za-zÆØÅæøå]{2,})*)\s+(?:\b(?:drives?|driver|driving)\b(?:\s+\b(up|down)\b)?|\b(up|down)\b)(?:\s*(?:&|\/|\+|and)\s*\b(up|down)\b)?/gi;
 
 /**
- * Splits cells like "Le, He drives", "Kt Mh drives", "Ls He/Mh drive",
+ * Splits cells like "Le, He drives", "Kt + Mh drives", "Kt Mh drives", "Ls He/Mh drive",
  * "kt To drives up, Mh down", "kt to up, mh down", or "mh up, taxi down"
  * into separate guide and driver groups while ignoring non-person phrases like "minibus driver" or "taxi down".
  */

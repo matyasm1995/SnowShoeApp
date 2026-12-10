@@ -1081,7 +1081,7 @@ function pushSplitDriverClause(cellText) {
     from: true, "with": true, our: true, extra: true, "private": true
   };
   var guideText = String(cellText || "").replace(
-    /([A-Za-zÆØÅæøå]{2,}(?:\s*(?:\/|\+|&)\s*[A-Za-zÆØÅæøå]{2,})*)\s+(?:\b(?:drives?|driver|driving)\b(?:\s+\b(up|down)\b)?|\b(up|down)\b)(?:\s*(?:&|\/|\+|and)\s*\b(up|down)\b)?/gi,
+    /([A-Za-zÆØÅæøå]{2,}(?:\s*\/\s*[A-Za-zÆØÅæøå]{2,})*)\s+(?:\b(?:drives?|driver|driving)\b(?:\s+\b(up|down)\b)?|\b(up|down)\b)(?:\s*(?:&|\/|\+|and)\s*\b(up|down)\b)?/gi,
     function(fullMatch, groupRaw, dirAfterVerb, dirStandalone, dirSecond) {
       var parts = String(groupRaw || "").split(/[^A-Za-zÆØÅæøå]+/).filter(function(t) {
         if (t.length < 2) return false;
