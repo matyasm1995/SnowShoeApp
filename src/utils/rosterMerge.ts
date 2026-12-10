@@ -3,6 +3,8 @@ export interface GuestMember {
   bootSize: string;
   height: string;
   weight: string;
+  skiLength?: string;
+  poleLength?: string;
 }
 
 export interface SyncableGuest {
@@ -12,6 +14,8 @@ export interface SyncableGuest {
   bootSize: string;
   height: string;
   weight: string;
+  skiLength?: string;
+  poleLength?: string;
   members?: GuestMember[];
   medicalNotes: string;
   phone: string;
@@ -63,7 +67,9 @@ function hasAnyMemberData(members?: GuestMember[]): boolean {
       (m.label || '').trim() ||
         (m.bootSize || '').trim() ||
         (m.height || '').trim() ||
-        (m.weight || '').trim()
+        (m.weight || '').trim() ||
+        (m.skiLength || '').trim() ||
+        (m.poleLength || '').trim()
     )
   );
 }
@@ -86,6 +92,9 @@ function pickNewerGuest(a: SyncableGuest, b: SyncableGuest): SyncableGuest {
       ? loser.members
       : undefined;
 
+  const skiLength = winner.skiLength !== undefined ? winner.skiLength : loser.skiLength || '';
+  const poleLength = winner.poleLength !== undefined ? winner.poleLength : loser.poleLength || '';
+
   return {
     id: winner.id,
     name: winner.name || loser.name,
@@ -93,6 +102,8 @@ function pickNewerGuest(a: SyncableGuest, b: SyncableGuest): SyncableGuest {
     bootSize: winner.bootSize || loser.bootSize || '',
     height: winner.height || loser.height || '',
     weight: winner.weight || loser.weight || '',
+    ...(skiLength ? { skiLength } : {}),
+    ...(poleLength ? { poleLength } : {}),
     ...(mergedMembers ? { members: mergedMembers } : {}),
     medicalNotes: winner.medicalNotes || loser.medicalNotes || '',
     phone: winner.phone || loser.phone || '',

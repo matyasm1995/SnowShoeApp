@@ -113,6 +113,8 @@ function normalizeMember(raw: unknown): GuestMember {
     bootSize: typeof m.bootSize === 'string' ? m.bootSize : '',
     height: typeof m.height === 'string' ? m.height : '',
     weight: typeof m.weight === 'string' ? m.weight : '',
+    ...(typeof m.skiLength === 'string' && m.skiLength ? { skiLength: m.skiLength } : {}),
+    ...(typeof m.poleLength === 'string' && m.poleLength ? { poleLength: m.poleLength } : {}),
   };
 }
 
@@ -122,7 +124,10 @@ function normalizeMember(raw: unknown): GuestMember {
  * when older bookings don't yet have a `members` array.
  */
 export function getGuestMembers(
-  guest: Pick<Guest, 'partySize' | 'bootSize' | 'height' | 'weight' | 'members'>
+  guest: Pick<
+    Guest,
+    'partySize' | 'bootSize' | 'height' | 'weight' | 'skiLength' | 'poleLength' | 'members'
+  >
 ): GuestMember[] {
   const count = normalizePartySize(guest.partySize);
   const existing = Array.isArray(guest.members) ? guest.members : [];
@@ -136,6 +141,8 @@ export function getGuestMembers(
         bootSize: guest.bootSize || '',
         height: guest.height || '',
         weight: guest.weight || '',
+        ...(guest.skiLength ? { skiLength: guest.skiLength } : {}),
+        ...(guest.poleLength ? { poleLength: guest.poleLength } : {}),
       });
     } else {
       out.push({ bootSize: '', height: '', weight: '' });
@@ -157,6 +164,8 @@ function normalizeStoredGuest(g: Partial<Guest> & { id: string; name: string }):
     bootSize: g.bootSize || '',
     height: g.height || '',
     weight: g.weight || '',
+    ...(g.skiLength ? { skiLength: g.skiLength } : {}),
+    ...(g.poleLength ? { poleLength: g.poleLength } : {}),
     ...(members ? { members } : {}),
     medicalNotes: g.medicalNotes || '',
     phone: g.phone || '',
@@ -492,13 +501,17 @@ export function useRoster(
           const nextBoot = patch.bootSize !== undefined ? patch.bootSize : guest.bootSize;
           const nextHeight = patch.height !== undefined ? patch.height : guest.height;
           const nextWeight = patch.weight !== undefined ? patch.weight : guest.weight;
+          const nextSki = patch.skiLength !== undefined ? patch.skiLength : guest.skiLength;
+          const nextPole = patch.poleLength !== undefined ? patch.poleLength : guest.poleLength;
 
           if (
             Array.isArray(nextMembers) &&
             nextMembers.length > 0 &&
             (patch.bootSize !== undefined ||
               patch.height !== undefined ||
-              patch.weight !== undefined)
+              patch.weight !== undefined ||
+              patch.skiLength !== undefined ||
+              patch.poleLength !== undefined)
           ) {
             nextMembers = nextMembers.map((m, idx) =>
               idx === 0
@@ -507,6 +520,8 @@ export function useRoster(
                     bootSize: nextBoot,
                     height: nextHeight,
                     weight: nextWeight,
+                    skiLength: nextSki,
+                    poleLength: nextPole,
                   }
                 : m
             );
@@ -519,6 +534,8 @@ export function useRoster(
             bootSize: nextBoot,
             height: nextHeight,
             weight: nextWeight,
+            skiLength: nextSki,
+            poleLength: nextPole,
             ...(nextMembers && nextMembers.length > 0 ? { members: nextMembers } : {}),
             updatedAt: now,
           };
@@ -553,6 +570,8 @@ export function useRoster(
                   bootSize: updatedMember.bootSize,
                   height: updatedMember.height,
                   weight: updatedMember.weight,
+                  skiLength: updatedMember.skiLength,
+                  poleLength: updatedMember.poleLength,
                 }
               : {}),
             updatedAt: now,

@@ -2275,7 +2275,9 @@ function normalizeSharedGuestObj(g) {
         label: String(rawM.label || "").trim(),
         bootSize: String(rawM.bootSize || "").trim(),
         height: String(rawM.height || "").trim(),
-        weight: String(rawM.weight || "").trim()
+        weight: String(rawM.weight || "").trim(),
+        skiLength: String(rawM.skiLength || "").trim(),
+        poleLength: String(rawM.poleLength || "").trim()
       });
     }
   }
@@ -2287,6 +2289,8 @@ function normalizeSharedGuestObj(g) {
     bootSize: String(g.bootSize || "").trim(),
     height: String(g.height || "").trim(),
     weight: String(g.weight || "").trim(),
+    skiLength: String(g.skiLength || "").trim(),
+    poleLength: String(g.poleLength || "").trim(),
     members: members,
     medicalNotes: String(g.medicalNotes || "").trim(),
     phone: String(g.phone || "").trim(),
@@ -2302,7 +2306,7 @@ function hasAnySharedMemberData(members) {
   if (!Array.isArray(members) || members.length === 0) return false;
   for (var i = 0; i < members.length; i++) {
     var m = members[i] || {};
-    if (m.label || m.bootSize || m.height || m.weight) return true;
+    if (m.label || m.bootSize || m.height || m.weight || m.skiLength || m.poleLength) return true;
   }
   return false;
 }
@@ -2318,6 +2322,8 @@ function compactGuestForStorage(g) {
   if (g.bootSize) out.bootSize = g.bootSize;
   if (g.height) out.height = g.height;
   if (g.weight) out.weight = g.weight;
+  if (g.skiLength) out.skiLength = g.skiLength;
+  if (g.poleLength) out.poleLength = g.poleLength;
   if (hasAnySharedMemberData(g.members)) {
     out.members = g.members.map(function (m) {
       var cm = {};
@@ -2325,6 +2331,8 @@ function compactGuestForStorage(g) {
       if (m.bootSize) cm.bootSize = m.bootSize;
       if (m.height) cm.height = m.height;
       if (m.weight) cm.weight = m.weight;
+      if (m.skiLength) cm.skiLength = m.skiLength;
+      if (m.poleLength) cm.poleLength = m.poleLength;
       return cm;
     });
   }
@@ -2350,6 +2358,8 @@ function pickNewerSharedGuest(a, b) {
       bootSize: "",
       height: "",
       weight: "",
+      skiLength: "",
+      poleLength: "",
       members: [],
       medicalNotes: "",
       phone: "",
@@ -2372,6 +2382,8 @@ function pickNewerSharedGuest(a, b) {
     bootSize: winner.bootSize || loser.bootSize || "",
     height: winner.height || loser.height || "",
     weight: winner.weight || loser.weight || "",
+    skiLength: winner.skiLength !== undefined ? winner.skiLength : (loser.skiLength || ""),
+    poleLength: winner.poleLength !== undefined ? winner.poleLength : (loser.poleLength || ""),
     members: mergedMembers,
     medicalNotes: winner.medicalNotes || loser.medicalNotes || "",
     phone: winner.phone || loser.phone || "",

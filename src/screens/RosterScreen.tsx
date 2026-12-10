@@ -788,14 +788,45 @@ export function RosterScreen() {
                   ? calculateClassicSkiSizing(guest.height, guest.weight)
                   : null;
 
+              const formatCmValue = (
+                customRaw: string | undefined,
+                autoCm: number | null
+              ): string | null => {
+                const clean = (customRaw || '').trim();
+                if (clean) {
+                  return /cm$/i.test(clean) ? clean : `${clean} cm`;
+                }
+                return autoCm !== null ? `~${autoCm} cm` : null;
+              };
+
+              const singleSkiLabel =
+                isSkiTour && pax === 1
+                  ? formatCmValue(guest.skiLength, skiSizing?.skiCm ?? null)
+                  : null;
+              const singlePoleLabel =
+                isSkiTour && pax === 1
+                  ? formatCmValue(guest.poleLength, skiSizing?.poleCm ?? null)
+                  : null;
+              const singleSkiSummaryLine =
+                singleSkiLabel || singlePoleLabel
+                  ? [
+                      singleSkiLabel ? `Skis ${singleSkiLabel}` : null,
+                      singlePoleLabel ? `Poles ${singlePoleLabel}` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : null;
+
               const memberSkiSummaries =
                 isSkiTour && pax > 1
                   ? members
                       .map((m, mIdx) => {
                         const calc = calculateClassicSkiSizing(m.height, m.weight);
-                        if (!calc) return null;
+                        const skiStr = (m.skiLength || '').trim() || (calc ? String(calc.skiCm) : '');
+                        const poleStr = (m.poleLength || '').trim() || (calc ? String(calc.poleCm) : '');
+                        if (!skiStr && !poleStr) return null;
                         const tag = (m.label || '').trim() || `#${mIdx + 1}`;
-                        return `${tag} ${calc.skiCm}/${calc.poleCm}`;
+                        return `${tag} ${skiStr || '—'}/${poleStr || '—'}`;
                       })
                       .filter((s): s is string => Boolean(s))
                   : [];
@@ -855,9 +886,9 @@ export function RosterScreen() {
                               ? `Tap to add sizes for ${pax} people`
                               : 'Tap to add sizes or notes')}
                         </Text>
-                        {skiSizing ? (
+                        {singleSkiSummaryLine ? (
                           <Text style={styles.skiSizingText} numberOfLines={1}>
-                            Skis ~{skiSizing.skiCm} cm · Poles ~{skiSizing.poleCm} cm
+                            {singleSkiSummaryLine}
                           </Text>
                         ) : memberSkiSummaries.length > 0 ? (
                           <Text style={styles.skiSizingText} numberOfLines={1}>
@@ -903,6 +934,15 @@ export function RosterScreen() {
 
                   {isExpanded ? (
                     <View style={styles.expandedEdit}>
+                      <Field
+                        label="Guest Name"
+                        value={guest.name}
+                        onChangeText={(nextName) =>
+                          roster.updateGuest(guest.id, { name: nextName })
+                        }
+                        placeholder="Guest name"
+                      />
+
                       {isDoubleDeparture ? (
                         <View style={styles.assignGuideRow}>
                           <Text style={styles.fieldLabel}>Group / Guide</Text>
@@ -1035,10 +1075,34 @@ export function RosterScreen() {
                               />
                             </View>
                           </View>
+                          {isSkiTour ? (
+                            <View style={styles.specRow}>
+                              <View style={styles.specCol}>
+                                <Field
+                                  label="Skis (cm)"
+                                  value={guest.skiLength || ''}
+                                  onChangeText={(ski) =>
+                                    roster.updateGuest(guest.id, { skiLength: ski })
+                                  }
+                                  placeholder={skiSizing ? `~${skiSizing.skiCm}` : 'cm'}
+                                />
+                              </View>
+                              <View style={styles.specCol}>
+                                <Field
+                                  label="Poles (cm)"
+                                  value={guest.poleLength || ''}
+                                  onChangeText={(pole) =>
+                                    roster.updateGuest(guest.id, { poleLength: pole })
+                                  }
+                                  placeholder={skiSizing ? `~${skiSizing.poleCm}` : 'cm'}
+                                />
+                              </View>
+                            </View>
+                          ) : null}
                           {skiSizing ? (
                             <View style={styles.skiSizingBanner}>
                               <Text style={styles.skiSizingBannerText}>
-                                Beginner Classic (Madshus Voss): Skis ~{skiSizing.skiCm} cm · Poles ~
+                                Auto recommendation (Madshus Voss): Skis ~{skiSizing.skiCm} cm · Poles ~
                                 {skiSizing.poleCm} cm
                               </Text>
                             </View>
@@ -1069,6 +1133,12 @@ export function RosterScreen() {
                             const memberSki = isSkiTour
                               ? calculateClassicSkiSizing(member.height, member.weight)
                               : null;
+                            const mSkiDisp =
+                              (member.skiLength || '').trim() ||
+                              (memberSki ? `~${memberSki.skiCm}` : '');
+                            const mPoleDisp =
+                              (member.poleLength || '').trim() ||
+                              (memberSki ? `~${memberSki.poleCm}` : '');
                             return (
                               <View key={`${guest.id}-m-${mIdx}`} style={styles.memberCard}>
                                 <View style={styles.memberTopRow}>
@@ -1084,9 +1154,9 @@ export function RosterScreen() {
                                     style={styles.memberLabelInput}
                                     autoCorrect={false}
                                   />
-                                  {memberSki ? (
+                                  {isSkiTour && (mSkiDisp || mPoleDisp) ? (
                                     <Text style={styles.memberSkiPill}>
-                                      Skis {memberSki.skiCm} · Poles {memberSki.poleCm}
+                                      Skis {mSkiDisp || '—'} · Poles {mPoleDisp || '—'}
                                     </Text>
                                   ) : null}
                                 </View>
@@ -1125,6 +1195,35 @@ export function RosterScreen() {
                                     />
                                   </View>
                                 </View>
+
+                                {isSkiTour ? (
+                                  <View style={styles.specRow}>
+                                    <View style={styles.specCol}>
+                                      <CompactField
+                                        label="Skis (cm)"
+                                        value={member.skiLength || ''}
+                                        onChangeText={(ski) =>
+                                          roster.updateGuestMember(guest.id, mIdx, {
+                                            skiLength: ski,
+                                          })
+                                        }
+                                        placeholder={memberSki ? `~${memberSki.skiCm}` : 'cm'}
+                                      />
+                                    </View>
+                                    <View style={styles.specCol}>
+                                      <CompactField
+                                        label="Poles (cm)"
+                                        value={member.poleLength || ''}
+                                        onChangeText={(pole) =>
+                                          roster.updateGuestMember(guest.id, mIdx, {
+                                            poleLength: pole,
+                                          })
+                                        }
+                                        placeholder={memberSki ? `~${memberSki.poleCm}` : 'cm'}
+                                      />
+                                    </View>
+                                  </View>
+                                ) : null}
                               </View>
                             );
                           })}

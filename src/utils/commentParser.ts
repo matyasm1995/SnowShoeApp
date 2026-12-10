@@ -127,7 +127,7 @@ function extractExplicitMetrics(text: string): {
 
   // 4. Explicit shoe / size / EU (including decimals like "42.5" and ranges like "EU 37-38" or "EU 42,5/43")
   const shoeExplicitRegex =
-    /(?:shoe\s*size|shoe|size|str\.?|boot|eu)[:\s]*((?:2[5-9]|3[0-9]|4[0-9]|5[0-2])(?:[.,]5)?)(?:\s*[-–/]\s*((?:2[5-9]|3[0-9]|4[0-9]|5[0-2])(?:[.,]5)?))?\b/gi;
+    /(?:shoes?\s*sizes?|shoes?|sizes?|str\.?|boots?\s*sizes?|boots?|eur?)[:\s\-–—]*((?:2[5-9]|3[0-9]|4[0-9]|5[0-2])(?:[.,]5)?)(?:\s*[-–/]\s*((?:2[5-9]|3[0-9]|4[0-9]|5[0-2])(?:[.,]5)?))?\b/gi;
   for (const m of clean.matchAll(shoeExplicitRegex)) {
     if (m[1]) {
       const first = normalizeDecimal(m[1]);
@@ -241,11 +241,14 @@ function extractBareMetrics(
 
 function sanitizeName(text: string): string {
   let clean = text
-    .replace(/^[\s\d\-•.)/]+/, '')
+    .replace(/^[\s\d\-–—•.)/]+/, '')
     .replace(/[,;:/().\t]/g, ' ')
-    .replace(/\b(?:is|are|was|and|with|has|have|shoe|size|eu|cm|kg|kilos?|lbs?|height|weight)\b/gi, ' ')
-    .replace(/\s+-\s+/g, ' ')
-    .replace(/^[\s\-–]+|[\s\-–]+$/g, '')
+    .replace(
+      /\b(?:is|are|was|and|with|has|have|shoes?\s*sizes?|shoes?|boots?\s*sizes?|boots?|sizes?|str|eur?|cm|kg|kilos?|lbs?|height|weight)\b/gi,
+      ' '
+    )
+    .replace(/\s+[-–—]+\s+/g, ' ')
+    .replace(/^[\s\-–—]+|[\s\-–—]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 
