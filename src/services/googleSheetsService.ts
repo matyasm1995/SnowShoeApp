@@ -1551,15 +1551,40 @@ export function parseTourCellRoles(
     }
   );
 
-  const driverText = driverTextChunks.join(' ');
-  const guides = extractAssignedGuidesFromCell(guideText, staffFirstNamesLower);
-  const driverLabel = driverLabelChunks.length > 0 ? driverLabelChunks.join(', ') : null;
+  let finalGuideText = guideText;
+  let finalDrivers = drivers;
+  let finalDriverLabelChunks = driverLabelChunks;
+  let guides = extractAssignedGuidesFromCell(finalGuideText, staffFirstNamesLower);
+
+  // If no clear guide was left outside the driver clause (e.g. "Kt/Mh drives")
+  // and 2+ people are listed, the first name is always the guide.
+  if (guides.length === 0 && finalDrivers.length >= 2) {
+    const promotedGuide = finalDrivers[0]!;
+    guides = [promotedGuide];
+    finalGuideText = `${promotedGuide} ${finalGuideText}`.trim();
+    finalDrivers = finalDrivers.slice(1);
+    const promotedLower = promotedGuide.toLowerCase();
+    finalDriverLabelChunks = driverLabelChunks
+      .map((chunk) => {
+        const dirMatch = /(\s*\((?:up|down)\))$/i.exec(chunk);
+        const dirSuffix = dirMatch ? dirMatch[1] : '';
+        const namesPart = dirSuffix ? chunk.slice(0, -dirSuffix.length) : chunk;
+        const remaining = namesPart
+          .split('/')
+          .filter((n) => n.trim().toLowerCase() !== promotedLower);
+        return remaining.length > 0 ? `${remaining.join('/')}${dirSuffix}` : '';
+      })
+      .filter(Boolean);
+  }
+
+  const driverText = finalDrivers.join(' ');
+  const driverLabel = finalDriverLabelChunks.length > 0 ? finalDriverLabelChunks.join(', ') : null;
 
   return {
-    guideText,
+    guideText: finalGuideText,
     driverText,
     guides,
-    drivers,
+    drivers: finalDrivers,
     driverLabel,
   };
 }

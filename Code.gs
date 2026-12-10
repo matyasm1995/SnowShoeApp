@@ -1103,6 +1103,28 @@ function pushSplitDriverClause(cellText) {
       return " ";
     }
   );
+  // If no clear guide remains in guideText (e.g. "Kt/Mh drives") and 2+ people
+  // were captured as drivers, the first person is always the guide.
+  var remainingGuideTokens = guideText.split(/[^A-Za-zÆØÅæøå]+/).filter(function(t) {
+    if (t.length < 2) return false;
+    var low = t.toLowerCase();
+    if (nonDriverAnyCase[low]) return false;
+    if (t === low && nonDriverLowerOnly[low]) return false;
+    return true;
+  });
+  var allDriverNames = [];
+  for (var ci = 0; ci < driverChunks.length; ci++) {
+    driverChunks[ci].split("/").forEach(function(n) {
+      if (n && allDriverNames.indexOf(n) === -1) allDriverNames.push(n);
+    });
+  }
+  if (remainingGuideTokens.length === 0 && allDriverNames.length >= 2) {
+    var promoted = allDriverNames.shift();
+    guideText = promoted + " " + guideText;
+    delete driverDirSets[promoted.toLowerCase()];
+    driverChunks = [allDriverNames.join("/")];
+  }
+
   var driverDirections = {};
   Object.keys(driverDirSets).forEach(function(k) {
     var dirs = Object.keys(driverDirSets[k]);
