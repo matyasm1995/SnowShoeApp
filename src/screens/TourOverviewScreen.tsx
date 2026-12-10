@@ -16,7 +16,9 @@ import {
   Bus,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   ClipboardList,
   Clock,
   Download,
@@ -129,6 +131,7 @@ export function TourOverviewScreen() {
   const [weatherAlerts, setWeatherAlerts] = useState<WeatherAlertItem[]>([]);
   const [selectedAlert, setSelectedAlert] = useState<WeatherAlertItem | null>(null);
   const [avalanche, setAvalanche] = useState<AvalancheWarning | null>(null);
+  const [avalancheExpanded, setAvalancheExpanded] = useState(false);
   const [showReportModal, setShowReportModal] = useState(false);
   const [showSheetDetailsModal, setShowSheetDetailsModal] = useState(false);
   const lastReportTriggerRef = useRef<number | null>(null);
@@ -728,34 +731,73 @@ export function TourOverviewScreen() {
       </Pressable>
 
       {/* 7. Grouped Weather & Safety Warnings (Avalanche + Clickable Yr/MET + Bridge) */}
-      {isHillHike && avalanche && avColors ? (
-        <View
-          style={[
-            styles.avalancheCard,
-            { backgroundColor: avColors.bg, borderColor: avColors.color },
-          ]}
-        >
-          <View style={styles.avalancheTop}>
-            <Text style={[styles.avalancheLevel, { color: avColors.color }]}>
-              AVALANCHE LEVEL {avalanche.dangerLevel}/5
-              {avalanche.dangerLevelName ? ` · ${avalanche.dangerLevelName.toUpperCase()}` : ''}
-            </Text>
-            {avalanche.exposedHeight1 > 0 ? (
-              <Text style={styles.avalancheHeight}>Above {avalanche.exposedHeight1}m</Text>
+      {isHillHike && avalanche && avColors ? (() => {
+        const isLowAvalanche = avalanche.dangerLevel <= 2;
+        const showDetails = !isLowAvalanche || avalancheExpanded;
+        const cleanLevelName = avalanche.dangerLevelName
+          ? avalanche.dangerLevelName.replace(/^\s*\d+\s*[-–·:]?\s*/, '').trim().toUpperCase()
+          : '';
+        return (
+          <Pressable
+            accessibilityRole={isLowAvalanche ? 'button' : undefined}
+            disabled={!isLowAvalanche}
+            onPress={() => setAvalancheExpanded((v) => !v)}
+            style={({ pressed }) => [
+              styles.avalancheCard,
+              isLowAvalanche
+                ? styles.avalancheCardCompact
+                : { backgroundColor: avColors.bg, borderColor: avColors.color },
+              isLowAvalanche && pressed && styles.pressed,
+            ]}
+          >
+            <View style={styles.avalancheTop}>
+              <View style={styles.avalancheTitleRow}>
+                {isLowAvalanche ? (
+                  <View
+                    style={[
+                      styles.avalancheDot,
+                      { backgroundColor: avColors.color },
+                    ]}
+                  />
+                ) : null}
+                <Text
+                  style={[
+                    styles.avalancheLevel,
+                    isLowAvalanche && styles.avalancheLevelCompact,
+                    { color: avColors.color },
+                  ]}
+                  numberOfLines={1}
+                >
+                  AVALANCHE {avalanche.dangerLevel}/5
+                  {cleanLevelName ? ` · ${cleanLevelName}` : ''}
+                </Text>
+              </View>
+              <View style={styles.avalancheRightRow}>
+                {avalanche.exposedHeight1 > 0 ? (
+                  <Text style={styles.avalancheHeight}>Above {avalanche.exposedHeight1}m</Text>
+                ) : null}
+                {isLowAvalanche ? (
+                  avalancheExpanded ? (
+                    <ChevronUp color={colors.textSecondary} size={16} />
+                  ) : (
+                    <ChevronDown color={colors.textSecondary} size={16} />
+                  )
+                ) : null}
+              </View>
+            </View>
+            {showDetails && avalanche.problems.length > 0 ? (
+              <Text style={styles.avalancheProblems}>
+                Problems: {avalanche.problems.join(' · ')}
+              </Text>
             ) : null}
-          </View>
-          {avalanche.problems.length > 0 ? (
-            <Text style={styles.avalancheProblems}>
-              Problems: {avalanche.problems.join(' · ')}
-            </Text>
-          ) : null}
-          {avalanche.mainText ? (
-            <Text style={styles.avalancheMain} numberOfLines={3}>
-              {avalanche.mainText}
-            </Text>
-          ) : null}
-        </View>
-      ) : null}
+            {showDetails && avalanche.mainText ? (
+              <Text style={styles.avalancheMain} numberOfLines={3}>
+                {avalanche.mainText}
+              </Text>
+            ) : null}
+          </Pressable>
+        );
+      })() : null}
 
       {weatherAlerts.map((alert) => {
         const palette = alertSeverityColors(alert.riskColor);
@@ -1229,8 +1271,18 @@ const styles = StyleSheet.create({
   mountainWind: { color: colors.textSecondary, fontSize: 11, fontWeight: '700', textAlign: 'center' },
   mountainTextActive: { color: colors.accentSoft },
   avalancheCard: { borderWidth: 1, borderRadius: 12, padding: 10, gap: 3 },
-  avalancheTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  avalancheCardCompact: {
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
+    paddingVertical: 8,
+    paddingHorizontal: 11,
+  },
+  avalancheTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  avalancheTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 7, flex: 1 },
+  avalancheDot: { width: 8, height: 8, borderRadius: 4 },
   avalancheLevel: { fontSize: 13, fontWeight: '900' },
+  avalancheLevelCompact: { fontSize: 12, fontWeight: '800', letterSpacing: 0.3 },
+  avalancheRightRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   avalancheHeight: { color: colors.text, fontSize: 11, fontWeight: '800' },
   avalancheProblems: { color: colors.text, fontSize: 11, fontWeight: '700' },
   avalancheMain: { color: colors.textSecondary, fontSize: 11, lineHeight: 16 },
