@@ -32,6 +32,15 @@ const charlRoute = getRouteById('snowshoe-charlottenlund');
 
 export const BUILTIN_WEATHER_SPOTS: readonly WeatherSpot[] = [
   {
+    id: 'charlottenlund',
+    name: 'Charlottenlund',
+    subtitle: 'Ski · Fatbike · Snowshoe & Campfire',
+    point: charlRoute.weatherPoint,
+    summit: null,
+    showAvalanche: false,
+    usesBridgeWarning: false,
+  },
+  {
     id: 'tverrfjellet',
     name: 'Tverrfjellet',
     subtitle: 'Hill Hike · Kattfjordeidet',
@@ -59,6 +68,15 @@ export const BUILTIN_WEATHER_SPOTS: readonly WeatherSpot[] = [
     usesBridgeWarning: true,
   },
   {
+    id: 'kvaloya-bridge',
+    name: 'Kvaløya Bridge',
+    subtitle: 'Sandnessundbrua · Fv862 (41m)',
+    point: SANDNESSUNDBRUA_POINT,
+    summit: null,
+    showAvalanche: false,
+    usesBridgeWarning: true,
+  },
+  {
     id: 'lyngseidet',
     name: 'Lyngen · Lyngseidet',
     subtitle: 'Arctic Fjord Tour · Lyngen Loop',
@@ -75,24 +93,6 @@ export const BUILTIN_WEATHER_SPOTS: readonly WeatherSpot[] = [
     summit: null,
     showAvalanche: false,
     usesBridgeWarning: false,
-  },
-  {
-    id: 'charlottenlund',
-    name: 'Charlottenlund',
-    subtitle: 'Ski · Fatbike · Snowshoe & Campfire',
-    point: charlRoute.weatherPoint,
-    summit: null,
-    showAvalanche: false,
-    usesBridgeWarning: false,
-  },
-  {
-    id: 'kvaloya-bridge',
-    name: 'Kvaløya Bridge',
-    subtitle: 'Sandnessundbrua · Fv862 (41m)',
-    point: SANDNESSUNDBRUA_POINT,
-    summit: null,
-    showAvalanche: false,
-    usesBridgeWarning: true,
   },
 ];
 
