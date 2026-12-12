@@ -1057,22 +1057,28 @@ function pushSplitDriverClause(cellText) {
   var driverChunks = [];
   var driverDirSets = {};
   var nonDriverAnyCase = {
-    minibus: true, caravelle: true, carvelle: true, taxi: true, taxis: true,
-    maxitaxi: true, maxi: true, bus: true, van: true,
+    minibus: true, caravelle: true, caravelles: true, carvelle: true, carvelles: true,
+    taxi: true, taxis: true, maxitaxi: true, maxi: true, bus: true, van: true, car: true, cars: true,
     c2: true, c3: true, c4: true, pax: true, up: true, down: true,
     drive: true, drives: true, driver: true, drivers: true, driving: true,
-    guide: true, guides: true
+    guide: true, guides: true,
+    her: true, him: true, his: true, she: true, you: true, our: true, its: true, them: true, they: true,
+    ski: true, skis: true, bike: true, bikes: true, snowshoe: true, snowshoes: true,
+    gear: true, equipment: true, bag: true, bags: true, sled: true,
+    guest: true, guests: true, everyone: true, everybody: true, people: true, group: true
   };
   var nonDriverLowerOnly = {
     go: true, be: true, is: true, "in": true, on: true, or: true, by: true, of: true,
     it: true, us: true, we: true, my: true, me: true, so: true, "do": true, "if": true,
     ok: true, no: true, at: true, as: true, an: true, am: true, a: true,
-    set: true, get: true, put: true, run: true, cut: true, let: true, pay: true,
+    set: true, get: true, got: true, put: true, run: true, cut: true, let: true, pay: true,
     buy: true, see: true, sit: true, lie: true, lay: true, top: true, way: true,
     far: true, all: true, not: true, and: true, "for": true, the: true, but: true,
     now: true, out: true, off: true, too: true, any: true, big: true, end: true,
     add: true, eat: true, use: true, mix: true, fix: true, own: true, act: true,
-    dry: true, tie: true, low: true, mid: true, sub: true,
+    dry: true, tie: true, low: true, mid: true, sub: true, "try": true, can: true,
+    has: true, had: true, are: true, was: true, did: true, few: true, yet: true,
+    who: true, how: true, why: true, day: true,
     pick: true, drop: true, meet: true, walk: true, head: true, come: true, take: true,
     wait: true, stay: true, turn: true, move: true, step: true, look: true, slow: true,
     cool: true, warm: true, shut: true, hold: true, pull: true, push: true, fall: true,
@@ -1081,7 +1087,7 @@ function pushSplitDriverClause(cellText) {
     from: true, "with": true, our: true, extra: true, "private": true
   };
   var guideText = String(cellText || "").replace(
-    /([A-Za-zÆØÅæøå]{2,}(?:\s*\/\s*[A-Za-zÆØÅæøå]{2,})*)\s+(?:\b(?:drives?|driver|driving)\b(?:\s+\b(up|down)\b)?|\b(up|down)\b)(?:\s*(?:&|\/|\+|and)\s*\b(up|down)\b)?/gi,
+    /([A-Za-zÆØÅæøå]{2,}(?:\s*\/\s*[A-Za-zÆØÅæøå]{2,})*)\s+(?:\b(?:drives?|drivers?|driving)\b(?:\s+\b(?:her|him|them|us|everyone|everybody|all|guests?|pax|group|people|gear|skis|snowshoes|bikes|equipment|bags?)\b)?(?:\s+\b(up|down)\b)?|\b(up|down)\b)(?:\s*(?:&|\/|\+|and)\s*\b(up|down)\b)?/gi,
     function(fullMatch, groupRaw, dirAfterVerb, dirStandalone, dirSecond) {
       var parts = String(groupRaw || "").split(/[^A-Za-zÆØÅæøå]+/).filter(function(t) {
         if (t.length < 2) return false;

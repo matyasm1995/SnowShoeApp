@@ -1375,19 +1375,24 @@ export function findUpcomingDaysOff(
 }
 
 const NON_GUIDE_TOKENS = new Set([
-  'c2', 'c3', 'c4', 'caravelle', 'carvelle', 'minibus', 'taxi', 'taxis', 'maxitaxi', 'maxi', 'bus', 'van',
+  'c2', 'c3', 'c4', 'caravelle', 'caravelles', 'carvelle', 'carvelles', 'minibus', 'taxi', 'taxis', 'maxitaxi', 'maxi', 'bus', 'van', 'car', 'cars',
   'drive', 'drives', 'driver', 'drivers', 'driving', 'guide', 'guides',
   'up', 'down',
   'pax', 'kai', 'prostneset', 'breivika', 'radisson', 'shop',
   'hg', 'hurtigruten', 'havila', 'capella', 'castor', 'polaris', 'pollux',
   'finnmarken', 'midnatsol', 'trollfjord', 'kong', 'harald', 'nordkapp', 'nordlys', 'nordnorge',
   'richard', 'vesteralen', 'polarlys', 'mein', 'schiff', 'fred', 'olsen',
-  'ski', 'xc', 'snowshoe', 'fatbike', 'bike', 'hill', 'hike', 'coffee', 'trip', 'tour', 'charter',
+  'ski', 'skis', 'xc', 'snowshoe', 'snowshoes', 'fatbike', 'bike', 'bikes', 'hill', 'hike', 'coffee', 'trip', 'tour', 'charter',
+  'gear', 'equipment', 'bag', 'bags', 'sled', 'guest', 'guests', 'everyone', 'everybody', 'people',
   'tverrfjellet', 'rundfjellet', 'malangen', 'charlottenlund', 'tove',
   'open', 'closed', 'yes', 'tbd', 'new', 'extra', 'group', 'private', 'vip',
   'one', 'two', 'three', 'four', 'five', 'six',
-  'hrs', 'hr', 'min',
+  'hrs', 'hr', 'min', 'day', 'etc',
   'and', 'for', 'the', 'but', 'not', 'per', 'via', 'from', 'with', 'or', 'of',
+  'her', 'him', 'his', 'she', 'you', 'our', 'its', 'them', 'they', 'who', 'how', 'why',
+  'all', 'any', 'out', 'off', 'now', 'too', 'yet', 'far', 'few', 'own', 'way', 'end',
+  'are', 'was', 'has', 'had', 'did', 'can', 'get', 'got', 'let', 'put', 'set', 'run', 'see', 'use', 'try',
+  'add', 'big', 'low', 'top', 'back', 'both', 'then', 'also', 'only', 'just',
 ]);
 
 // Common short English/Norwegian words: only ignored when all-lowercase in prose
@@ -1403,15 +1408,18 @@ const LOWERCASE_ONLY_STOPWORDS = new Set([
 const DIRECTION_NON_DRIVER_WORDS = new Set([
   'go', 'be', 'is', 'in', 'on', 'or', 'by', 'of', 'it', 'us', 'we', 'my', 'me',
   'so', 'do', 'if', 'ok', 'no', 'at', 'as', 'an', 'am',
-  'set', 'get', 'put', 'run', 'cut', 'let', 'pay', 'buy', 'see', 'sit', 'lie',
+  'her', 'him', 'his', 'she', 'you', 'our', 'its', 'them', 'they',
+  'set', 'get', 'got', 'put', 'run', 'cut', 'let', 'pay', 'buy', 'see', 'sit', 'lie',
   'lay', 'top', 'way', 'far', 'all', 'not', 'and', 'for', 'the', 'but', 'now',
   'out', 'off', 'too', 'any', 'big', 'end', 'add', 'eat', 'use', 'mix', 'fix',
-  'own', 'act', 'dry', 'tie', 'low', 'mid', 'sub',
+  'own', 'act', 'dry', 'tie', 'low', 'mid', 'sub', 'car', 'try', 'can', 'has', 'had',
+  'are', 'was', 'did', 'few', 'yet', 'who', 'how', 'why', 'day',
   'pick', 'drop', 'meet', 'walk', 'head', 'come', 'take', 'wait', 'stay',
   'turn', 'move', 'step', 'look', 'slow', 'cool', 'warm', 'shut', 'hold',
   'pull', 'push', 'fall', 'calm', 'hand', 'send', 'back', 'both', 'half',
   'full', 'next', 'last', 'just', 'only', 'also', 'then', 'when', 'from',
-  'with', 'our', 'extra', 'private',
+  'with', 'extra', 'private', 'skis', 'bikes', 'snowshoes', 'guests', 'guest',
+  'everyone', 'everybody', 'people', 'group', 'gear', 'equipment', 'bags', 'bag', 'sled',
 ]);
 
 function extractStaffFirstNamesLower(headerRow: string[]): Set<string> {
@@ -1496,7 +1504,7 @@ export interface ParsedTourCellRoles {
 }
 
 const DRIVER_CLAUSE_REGEX =
-  /([A-Za-zÆØÅæøå]{2,}(?:\s*\/\s*[A-Za-zÆØÅæøå]{2,})*)\s+(?:\b(?:drives?|driver|driving)\b(?:\s+\b(up|down)\b)?|\b(up|down)\b)(?:\s*(?:&|\/|\+|and)\s*\b(up|down)\b)?/gi;
+  /([A-Za-zÆØÅæøå]{2,}(?:\s*\/\s*[A-Za-zÆØÅæøå]{2,})*)\s+(?:\b(?:drives?|drivers?|driving)\b(?:\s+\b(?:her|him|them|us|everyone|everybody|all|guests?|pax|group|people|gear|skis|snowshoes|bikes|equipment|bags?)\b)?(?:\s+\b(up|down)\b)?|\b(up|down)\b)(?:\s*(?:&|\/|\+|and)\s*\b(up|down)\b)?/gi;
 
 /**
  * Splits cells like "Le, He drives", "Kt + Mh drives", "Kt Mh drives", "Ls He/Mh drive",
