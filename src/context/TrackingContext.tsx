@@ -43,15 +43,15 @@ import {
 } from '../utils/returnPacing';
 import {
   buildNextTrackPoints,
-  computeMedianAltitudeM,
+  createInitialAltitudeFilterState,
   evaluateTrailheadCalibration,
   extractValidRawAltitudeM,
   getDefaultGeoidOffsetM,
-  pushAltitudeSample,
   sanitizePersistedAltitudeOffset,
   shiftRecordedTrackElevations,
   summarizeRecordedTrack,
-  type AltitudeWindowEntry,
+  updateAltitudeFilter,
+  type AltitudeFilterState,
   type CalibrationCheckResult,
   type RecordedTrackSummary,
   type TrackingPlatform,
@@ -65,15 +65,17 @@ const DEFAULT_GEOID_OFFSET_M = getDefaultGeoidOffsetM(TRACKING_PLATFORM);
 const ELEVATION_GATE_STREAK_REQUIRED = 2;
 const DISTANCE_GATE_STREAK_REQUIRED = 2;
 const AUTO_CALIBRATION_WINDOW_MS = 5 * 60 * 1000;
+const FOREGROUND_WATCHDOG_MS = 20_000;
 
 function getLocationTuning(route: ActivityRoute | null) {
   const isFastActivity = route?.category === 'fatbike';
   return {
-    accuracy: Location.Accuracy.High,
-    timeInterval: isFastActivity ? 12_000 : 20_000,
-    distanceInterval: isFastActivity ? 20 : 15,
-    deferredUpdatesInterval: isFastActivity ? 35_000 : 60_000,
-    deferredUpdatesDistance: isFastActivity ? 60 : 45,
+    // BestForNavigation without deferredUpdates keeps Android/iOS 3D GNSS locked
+    // continuously (preventing low-power duty cycling that drops altitude or stalls updates)
+    // while still using a single stream with moderate 8s/8m cadence for battery life.
+    accuracy: Location.Accuracy.BestForNavigation,
+    timeInterval: isFastActivity ? 5_000 : 8_000,
+    distanceInterval: isFastActivity ? 10 : 8,
   };
 }
 
@@ -125,7 +127,7 @@ export interface TrackingContextValue {
   stopTracking: () => Promise<void>;
   startReturnNow: () => void;
   cancelReturnMode: () => void;
-  calibrateAtParking: (route: ActivityRoute) => CalibrationCheckResult;
+  calibrateAtParking: (route: ActivityRoute) => Promise<CalibrationCheckResult>;
   resetAltitudeCalibration: () => void;
   clearLastCompletedTrack: () => Promise<void>;
   toggleManualGate: (gateId: string) => void;
@@ -188,11 +190,14 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
   const [isAppActive, setIsAppActive] = useState(() => AppState.currentState === 'active');
 
   const watcherRef = useRef<Location.LocationSubscription | null>(null);
-  const altitudeWindowRef = useRef<AltitudeWindowEntry[]>([]);
+  const watchdogTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastReceivedAtRef = useRef<number>(0);
+  const altitudeFilterRef = useRef<AltitudeFilterState>(createInitialAltitudeFilterState());
   const gateStreakRef = useRef<Record<string, number>>({});
   const autoCalDoneRef = useRef<boolean>(false);
 
   // Refs synced with latest state so background/foreground GPS callbacks never read stale closures
+  const sampleRef = useRef<TrackingSample | null>(sample);
   const trackingActiveRef = useRef(trackingActive);
   const backgroundServiceActiveRef = useRef(backgroundServiceActive);
   const trackedRouteRef = useRef<ActivityRoute | null>(null);
@@ -205,6 +210,7 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
     return trackedRouteId ? getRouteById(trackedRouteId) : null;
   }, [trackedRouteId]);
 
+  sampleRef.current = sample;
   trackingActiveRef.current = trackingActive;
   backgroundServiceActiveRef.current = backgroundServiceActive;
   trackedRouteRef.current = trackedRoute;
@@ -213,28 +219,49 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
   isCalibratedRef.current = isCalibrated;
   recordedTrackRef.current = recordedTrack;
 
+  const clearForegroundWatchdog = useCallback(() => {
+    if (watchdogTimerRef.current) {
+      clearTimeout(watchdogTimerRef.current);
+      watchdogTimerRef.current = null;
+    }
+  }, []);
+
   const ingestSample = useCallback((incoming: TrackingSample) => {
+    // Ignore out-of-order older samples (e.g. a slow cached fix arriving after a live one)
+    if (sampleRef.current && incoming.timestamp < sampleRef.current.timestamp - 1000) {
+      return;
+    }
+
+    lastReceivedAtRef.current = Date.now();
+    sampleRef.current = incoming;
     setSample(incoming);
 
     const validRawAlt = extractValidRawAltitudeM(incoming, TRACKING_PLATFORM);
     let currentOffset = altitudeOffsetRef.current;
 
     if (validRawAlt !== null) {
-      const nextWindow = pushAltitudeSample(
-        altitudeWindowRef.current,
-        validRawAlt,
-        incoming.timestamp
-      );
-      altitudeWindowRef.current = nextWindow;
-      const medianAlt = computeMedianAltitudeM(nextWindow);
-      if (medianAlt !== null) {
-        setFilteredRawAltM(medianAlt);
+      const prevFiltered = altitudeFilterRef.current.filteredRawAltM;
+      const nextFilter = updateAltitudeFilter(altitudeFilterRef.current, {
+        lat: incoming.lat,
+        lon: incoming.lon,
+        rawAltM: validRawAlt,
+        timestamp: incoming.timestamp,
+        altitudeAccuracy: incoming.altitudeAccuracy ?? null,
+      });
+      altitudeFilterRef.current = nextFilter;
+
+      const acceptedAlt = nextFilter.pendingOutliers.length === 0;
+      if (nextFilter.filteredRawAltM !== null && nextFilter.filteredRawAltM !== prevFiltered) {
+        setFilteredRawAltM(nextFilter.filteredRawAltM);
+      } else if (prevFiltered === null && nextFilter.filteredRawAltM !== null) {
+        setFilteredRawAltM(nextFilter.filteredRawAltM);
       }
 
       // Safe one-time auto-calibration at standard trailhead from a fresh high-accuracy 3D fix
       const route = trackedRouteRef.current;
       const started = trailStartedAtRef.current;
       if (
+        acceptedAlt &&
         trackingActiveRef.current &&
         route &&
         started &&
@@ -295,11 +322,12 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const stopForegroundWatcher = useCallback(() => {
+    clearForegroundWatchdog();
     if (watcherRef.current) {
       watcherRef.current.remove();
       watcherRef.current = null;
     }
-  }, []);
+  }, [clearForegroundWatchdog]);
 
   const attachForegroundWatcher = useCallback(
     async (route: ActivityRoute | null) => {
@@ -326,6 +354,82 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
     [ingestSample, stopForegroundWatcher]
   );
 
+  const startBackgroundUpdates = useCallback(async (route: ActivityRoute): Promise<boolean> => {
+    if (Platform.OS === 'web') return false;
+    const tuning = getLocationTuning(route);
+    try {
+      let bg = await Location.getBackgroundPermissionsAsync();
+      if (bg.status !== 'granted') {
+        const alreadyAsked = await AsyncStorage.getItem(ASKED_BG_LOCATION_KEY);
+        if (alreadyAsked !== 'true') {
+          await AsyncStorage.setItem(ASKED_BG_LOCATION_KEY, 'true');
+          bg = await Location.requestBackgroundPermissionsAsync();
+        }
+      }
+      if (bg.status === 'granted') {
+        await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, {
+          accuracy: tuning.accuracy,
+          timeInterval: tuning.timeInterval,
+          distanceInterval: tuning.distanceInterval,
+          activityType: Location.ActivityType.Fitness,
+          pausesUpdatesAutomatically: false,
+          foregroundService: {
+            notificationTitle: `Tracking ${route.shortLabel}`,
+            notificationBody: 'TO Guides is monitoring elevation and recording your GPX track.',
+            notificationColor: colors.accent,
+          },
+        });
+        backgroundServiceActiveRef.current = true;
+        setBackgroundServiceActive(true);
+        return true;
+      }
+      backgroundServiceActiveRef.current = false;
+      setBackgroundServiceActive(false);
+      return false;
+    } catch {
+      backgroundServiceActiveRef.current = false;
+      setBackgroundServiceActive(false);
+      return false;
+    }
+  }, []);
+
+  const requestFreshLiveFix = useCallback(async (): Promise<TrackingSample | null> => {
+    try {
+      const fresh = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.BestForNavigation,
+      });
+      if (!fresh) return null;
+      const s: TrackingSample = {
+        lat: fresh.coords.latitude,
+        lon: fresh.coords.longitude,
+        alt: fresh.coords.altitude,
+        accuracy: fresh.coords.accuracy,
+        altitudeAccuracy: fresh.coords.altitudeAccuracy ?? null,
+        timestamp: fresh.timestamp ?? Date.now(),
+      };
+      if (trackingActiveRef.current) {
+        ingestSample(s);
+      }
+      return s;
+    } catch {
+      return null;
+    }
+  }, [ingestSample]);
+
+  const scheduleForegroundWatchdog = useCallback(() => {
+    clearForegroundWatchdog();
+    if (!trackingActiveRef.current || Platform.OS === 'web') return;
+    const armTime = Date.now();
+    watchdogTimerRef.current = setTimeout(() => {
+      watchdogTimerRef.current = null;
+      if (!trackingActiveRef.current || AppState.currentState !== 'active') return;
+      // If background service delivered no updates while screen is active, attach foreground fallback
+      if (lastReceivedAtRef.current < armTime && !watcherRef.current) {
+        void attachForegroundWatcher(trackedRouteRef.current).catch(() => {});
+      }
+    }, FOREGROUND_WATCHDOG_MS);
+  }, [attachForegroundWatcher, clearForegroundWatchdog]);
+
   useEffect(() => {
     let mounted = true;
     void (async () => {
@@ -342,11 +446,19 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
       }
 
       if (lastSample) {
+        sampleRef.current = lastSample;
         setSample(lastSample);
         const validAlt = extractValidRawAltitudeM(lastSample, TRACKING_PLATFORM);
         if (validAlt !== null) {
-          altitudeWindowRef.current = [{ rawAltM: validAlt, timestamp: lastSample.timestamp }];
-          setFilteredRawAltM(validAlt);
+          const restoredFilter = updateAltitudeFilter(createInitialAltitudeFilterState(), {
+            lat: lastSample.lat,
+            lon: lastSample.lon,
+            rawAltM: validAlt,
+            timestamp: lastSample.timestamp,
+            altitudeAccuracy: lastSample.altitudeAccuracy ?? null,
+          });
+          altitudeFilterRef.current = restoredFilter;
+          setFilteredRawAltM(restoredFilter.filteredRawAltM);
         }
       }
 
@@ -410,27 +522,33 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
         trackingActiveRef.current = true;
         setTrackingActive(true);
 
-        // Run a single GPS stream: if the background task is already active on native,
-        // do NOT open a second duplicate watchPositionAsync stream.
+        // Run a single GPS stream: restart background service if Android killed it,
+        // otherwise use foreground fallback, and grab one fresh fix right away.
         try {
           let isBgRunning = false;
           if (Platform.OS !== 'web') {
             isBgRunning = await Location.hasStartedLocationUpdatesAsync(
               BACKGROUND_LOCATION_TASK
             );
-            if (mounted) {
+            if (!isBgRunning && route) {
+              isBgRunning = await startBackgroundUpdates(route);
+            } else if (mounted) {
               backgroundServiceActiveRef.current = isBgRunning;
               setBackgroundServiceActive(isBgRunning);
             }
           }
           if (!isBgRunning) {
             await attachForegroundWatcher(route);
+          } else {
+            scheduleForegroundWatchdog();
           }
         } catch {
           try {
             await attachForegroundWatcher(route);
           } catch {}
         }
+
+        void requestFreshLiveFix();
       }
     })();
 
@@ -438,7 +556,7 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
       ingestSample(incoming);
     });
 
-    // Pause UI clock & foreground-only fallback watcher while locked; re-sync on resume
+    // Re-sync breadcrumbs & latest sample on resume, verify BG service is alive, and get a fresh live fix
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       const active = nextState === 'active';
       setIsAppActive(active);
@@ -446,19 +564,60 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
       if (active) {
         setNowMs(Date.now());
         if (trackingActiveRef.current) {
-          void loadRecordedTrack().then((stored) => {
-            if (!stored || !trackingActiveRef.current) return;
-            const merged = mergeRecordedTracks(recordedTrackRef.current, stored);
-            if (merged && merged.points.length !== (recordedTrackRef.current?.points.length ?? 0)) {
-              recordedTrackRef.current = merged;
-              setRecordedTrack(merged);
+          void Promise.all([loadRecordedTrack(), loadLastTrackingSample()]).then(
+            ([stored, latestBgSample]) => {
+              if (!trackingActiveRef.current) return;
+              if (stored) {
+                const merged = mergeRecordedTracks(recordedTrackRef.current, stored);
+                if (
+                  merged &&
+                  merged.points.length !== (recordedTrackRef.current?.points.length ?? 0)
+                ) {
+                  recordedTrackRef.current = merged;
+                  setRecordedTrack(merged);
+                }
+              }
+              if (
+                latestBgSample &&
+                (!sampleRef.current || latestBgSample.timestamp > sampleRef.current.timestamp)
+              ) {
+                ingestSample(latestBgSample);
+              }
             }
-          });
-          if (!backgroundServiceActiveRef.current && !watcherRef.current) {
+          );
+
+          // Immediately refresh live elevation & position on unlock
+          void requestFreshLiveFix();
+
+          if (Platform.OS !== 'web') {
+            void Location.hasStartedLocationUpdatesAsync(BACKGROUND_LOCATION_TASK)
+              .then(async (running) => {
+                if (!trackingActiveRef.current) return;
+                if (running) {
+                  backgroundServiceActiveRef.current = true;
+                  setBackgroundServiceActive(true);
+                  scheduleForegroundWatchdog();
+                } else {
+                  const route = trackedRouteRef.current;
+                  const restarted = route ? await startBackgroundUpdates(route) : false;
+                  if (restarted) {
+                    scheduleForegroundWatchdog();
+                  } else if (!watcherRef.current) {
+                    await attachForegroundWatcher(route);
+                  }
+                }
+              })
+              .catch(() => {
+                if (!watcherRef.current) {
+                  void attachForegroundWatcher(trackedRouteRef.current).catch(() => {});
+                }
+              });
+          } else if (!watcherRef.current) {
             void attachForegroundWatcher(trackedRouteRef.current).catch(() => {});
           }
         }
-      } else if (!backgroundServiceActiveRef.current) {
+      } else {
+        // Release any foreground fallback watcher when locking the screen so BG service runs solo
         stopForegroundWatcher();
       }
     });
@@ -469,7 +628,14 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
       appStateSub.remove();
       stopForegroundWatcher();
     };
-  }, [attachForegroundWatcher, ingestSample, stopForegroundWatcher]);
+  }, [
+    attachForegroundWatcher,
+    ingestSample,
+    requestFreshLiveFix,
+    scheduleForegroundWatchdog,
+    startBackgroundUpdates,
+    stopForegroundWatcher,
+  ]);
 
   useEffect(() => {
     if (!trackingActive || !isAppActive) return;
@@ -634,9 +800,10 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
       }
 
       const startNow = new Date();
-      altitudeWindowRef.current = [];
+      altitudeFilterRef.current = createInitialAltitudeFilterState();
       gateStreakRef.current = {};
       autoCalDoneRef.current = false;
+      lastReceivedAtRef.current = 0;
 
       const freshTrack: RecordedTrack = {
         routeId: route.id,
@@ -653,6 +820,7 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
       altitudeOffsetRef.current = DEFAULT_GEOID_OFFSET_M;
       isCalibratedRef.current = false;
       recordedTrackRef.current = freshTrack;
+      sampleRef.current = null;
       trackingActiveRef.current = true;
 
       setTrackedRouteId(route.id);
@@ -672,49 +840,11 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
       setTrackingActive(true);
       void saveRecordedTrack(freshTrack);
 
-      // 1. Prefer a single battery-optimized background GPS stream on native (avoid duplicate FusedLocationProvider listeners!)
+      // 1. Prefer a single continuous BestForNavigation background GPS stream (no deferred batching!)
       stopForegroundWatcher();
-      let bgStarted = false;
-      const tuning = getLocationTuning(route);
+      const bgStarted = await startBackgroundUpdates(route);
 
-      if (Platform.OS !== 'web') {
-        try {
-          let bg = await Location.getBackgroundPermissionsAsync();
-          if (bg.status !== 'granted') {
-            const alreadyAsked = await AsyncStorage.getItem(ASKED_BG_LOCATION_KEY);
-            if (alreadyAsked !== 'true') {
-              await AsyncStorage.setItem(ASKED_BG_LOCATION_KEY, 'true');
-              bg = await Location.requestBackgroundPermissionsAsync();
-            }
-          }
-          if (bg.status === 'granted') {
-            await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, {
-              accuracy: tuning.accuracy,
-              timeInterval: tuning.timeInterval,
-              distanceInterval: tuning.distanceInterval,
-              deferredUpdatesInterval: tuning.deferredUpdatesInterval,
-              deferredUpdatesDistance: tuning.deferredUpdatesDistance,
-              activityType: Location.ActivityType.Fitness,
-              foregroundService: {
-                notificationTitle: `Tracking ${route.shortLabel}`,
-                notificationBody: 'TO Guides is monitoring elevation and recording your GPX track.',
-                notificationColor: colors.accent,
-              },
-            });
-            bgStarted = true;
-            backgroundServiceActiveRef.current = true;
-            setBackgroundServiceActive(true);
-          } else {
-            backgroundServiceActiveRef.current = false;
-            setBackgroundServiceActive(false);
-          }
-        } catch {
-          backgroundServiceActiveRef.current = false;
-          setBackgroundServiceActive(false);
-        }
-      }
-
-      // 2. Fallback to foreground watcher only on web or if background location permission wasn't granted
+      // 2. Fallback to foreground watcher on web or if background location permission wasn't granted
       if (!bgStarted) {
         try {
           await attachForegroundWatcher(route);
@@ -724,26 +854,20 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
           setGpsError(err instanceof Error ? err.message : 'Unable to start GPS.');
           return;
         }
+      } else {
+        scheduleForegroundWatchdog();
       }
 
-      // 3. Request one FRESH high-accuracy fix right away (never use stale getLastKnownPositionAsync for altitude!)
-      try {
-        const initial = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.High,
-        });
-        if (initial && trackingActiveRef.current) {
-          ingestSample({
-            lat: initial.coords.latitude,
-            lon: initial.coords.longitude,
-            alt: initial.coords.altitude,
-            accuracy: initial.coords.accuracy,
-            altitudeAccuracy: initial.coords.altitudeAccuracy ?? null,
-            timestamp: initial.timestamp ?? Date.now(),
-          });
-        }
-      } catch {}
+      // 3. Request one FRESH high-accuracy 3D fix right away
+      await requestFreshLiveFix();
     },
-    [attachForegroundWatcher, ingestSample, stopForegroundWatcher]
+    [
+      attachForegroundWatcher,
+      requestFreshLiveFix,
+      scheduleForegroundWatchdog,
+      startBackgroundUpdates,
+      stopForegroundWatcher,
+    ]
   );
 
   const stopTracking = useCallback(async () => {
@@ -771,9 +895,11 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
       }
     } catch {}
 
-    altitudeWindowRef.current = [];
+    altitudeFilterRef.current = createInitialAltitudeFilterState();
     gateStreakRef.current = {};
     autoCalDoneRef.current = false;
+    lastReceivedAtRef.current = 0;
+    sampleRef.current = null;
     trackingActiveRef.current = false;
     backgroundServiceActiveRef.current = false;
     trackedRouteRef.current = null;
@@ -823,9 +949,23 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const calibrateAtParking = useCallback(
-    (route: ActivityRoute): CalibrationCheckResult => {
+    async (route: ActivityRoute): Promise<CalibrationCheckResult> => {
+      let currentSample = sampleRef.current;
+      const currentRawAlt = extractValidRawAltitudeM(currentSample, TRACKING_PLATFORM);
+      const isStale = !currentSample || Date.now() - currentSample.timestamp > 10_000;
+
+      // Always grab a fresh BestForNavigation 3D fix if our last sample is stale or lacked altitude
+      if (isStale || currentRawAlt === null) {
+        const fresh = await requestFreshLiveFix();
+        if (fresh) {
+          currentSample = fresh;
+        }
+      }
+
+      const freshRawAlt = extractValidRawAltitudeM(currentSample, TRACKING_PLATFORM);
+      const bestAlt = freshRawAlt ?? altitudeFilterRef.current.filteredRawAltM;
       const calibrationSample: TrackingSample | null =
-        sample && filteredRawAltM !== null ? { ...sample, alt: filteredRawAltM } : sample;
+        currentSample && bestAlt !== null ? { ...currentSample, alt: bestAlt } : currentSample;
 
       const result = evaluateTrailheadCalibration({
         sample: calibrationSample,
@@ -862,7 +1002,7 @@ export function TrackingProvider({ children }: { children: ReactNode }) {
 
       return result;
     },
-    [sample, filteredRawAltM]
+    [requestFreshLiveFix]
   );
 
   const resetAltitudeCalibration = useCallback(() => {

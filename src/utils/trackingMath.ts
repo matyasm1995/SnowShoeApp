@@ -109,28 +109,28 @@ export function extractValidRawAltitudeM(
   const { alt, accuracy, altitudeAccuracy } = sample;
   if (alt === null || alt === undefined || !Number.isFinite(alt)) return null;
 
-  // Physical bounds for Tromsø coastal/mountain tours
-  if (alt < -50 || alt > 2500) return null;
+  // Physical bounds for Tromsø coastal/mountain tours.
+  // On Android/Web (WGS84), sea level in Tromsø is ~+31.5 m, so < 10 m WGS84 is >20 m underwater.
+  const minRawAltM = platform === 'ios' ? -20 : 10;
+  if (alt < minRawAltM || alt > 2500) return null;
 
-  // Reject coarse horizontal fixes (cell/Wi-Fi fixes have bogus or zero altitude)
-  if (accuracy !== null && accuracy !== undefined && (!Number.isFinite(accuracy) || accuracy > 60)) {
+  // Reject coarse horizontal fixes (cell/Wi-Fi fixes have bogus or stale altitude)
+  if (accuracy !== null && accuracy !== undefined && (!Number.isFinite(accuracy) || accuracy > 50)) {
     return null;
   }
 
-  // iOS reports negative altitudeAccuracy when altitude is invalid
+  // Reject missing/negative or overly coarse vertical accuracy (>30 m)
   if (altitudeAccuracy !== null && altitudeAccuracy !== undefined) {
-    if (!Number.isFinite(altitudeAccuracy) || altitudeAccuracy < 0 || altitudeAccuracy > 50) {
+    if (!Number.isFinite(altitudeAccuracy) || altitudeAccuracy < 0 || altitudeAccuracy > 30) {
       return null;
     }
   }
 
   // Android FusedLocationProvider returns literal 0.0 when hasAltitude() is false.
-  // In Tromsø, sea level is ~+31.5 m WGS84, so 0.0 m on Android/Web is 31.5 m underwater.
   if (Math.abs(alt) < 0.01) {
     if (platform !== 'ios') {
       return null;
     }
-    // On iOS, only accept 0.0 m if vertical & horizontal accuracy confirm a genuine sea-level lock
     const hasTightVertical =
       altitudeAccuracy !== null &&
       altitudeAccuracy !== undefined &&
@@ -145,36 +145,176 @@ export function extractValidRawAltitudeM(
   return alt;
 }
 
-export interface AltitudeWindowEntry {
-  rawAltM: number;
+export interface AltitudePointRef {
+  lat: number;
+  lon: number;
+  altM: number;
   timestamp: number;
 }
 
-const MAX_ALTITUDE_WINDOW = 5;
-const ALTITUDE_WINDOW_MAX_AGE_MS = 180_000;
+/**
+ * Checks whether an elevation change between two points is physically plausible for
+ * hiking / snowshoeing / skiing / fatbiking, rejecting Android FLP fallback glitches
+ * (e.g., sudden 100–400 m drops to a stale low-altitude cell/tile value).
+ */
+export function isPlausibleAltitudeTransition(
+  prev: AltitudePointRef,
+  next: AltitudePointRef
+): boolean {
+  const dtSec = Math.max(1, (next.timestamp - prev.timestamp) / 1000);
+  const absDeltaAlt = Math.abs(next.altM - prev.altM);
 
-export function pushAltitudeSample(
-  window: readonly AltitudeWindowEntry[],
-  rawAltM: number,
-  timestamp: number
-): AltitudeWindowEntry[] {
-  const cutoff = timestamp - ALTITUDE_WINDOW_MAX_AGE_MS;
-  const recent = window.filter((entry) => entry.timestamp >= cutoff && entry.timestamp <= timestamp);
-  const next = [...recent, { rawAltM, timestamp }];
-  return next.slice(-MAX_ALTITUDE_WINDOW);
+  // Max vertical speed: 2.5 m/s (~900 m in 6 min) + 30 m GPS noise margin
+  const maxByTime = 30 + 2.5 * dtSec;
+  if (absDeltaAlt > maxByTime) {
+    return false;
+  }
+
+  // For recent fixes (<= 3 min), also enforce slope plausibility (~50° max + noise margin)
+  if (dtSec <= 180) {
+    const horizDistM = haversineKm(prev.lat, prev.lon, next.lat, next.lon) * 1000;
+    const maxBySlope = Math.max(45, 30 + 1.2 * horizDistM);
+    if (absDeltaAlt > maxBySlope) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+export interface PendingAltitudeOutlier {
+  rawAltM: number;
+  lat: number;
+  lon: number;
+  timestamp: number;
+  tightAccuracy: boolean;
+}
+
+export interface AltitudeFilterState {
+  filteredRawAltM: number | null;
+  lastLat: number | null;
+  lastLon: number | null;
+  lastRawAltM: number | null;
+  lastTimestamp: number | null;
+  pendingOutliers: PendingAltitudeOutlier[];
+}
+
+export function createInitialAltitudeFilterState(): AltitudeFilterState {
+  return {
+    filteredRawAltM: null,
+    lastLat: null,
+    lastLon: null,
+    lastRawAltM: null,
+    lastTimestamp: null,
+    pendingOutliers: [],
+  };
 }
 
 /**
- * Computes a median-filtered raw altitude to reject single-sample multipath GPS spikes.
+ * Updates the live altitude filter using a responsive time-weighted EMA (virtually zero
+ * climbing lag) protected by physical vertical-jump rejection and consensus recovery.
  */
-export function computeMedianAltitudeM(window: readonly AltitudeWindowEntry[]): number | null {
-  if (window.length === 0) return null;
-  const sorted = window.map((e) => e.rawAltM).sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  if (sorted.length % 2 === 1) {
-    return sorted[mid]!;
+export function updateAltitudeFilter(
+  state: AltitudeFilterState,
+  sample: {
+    lat: number;
+    lon: number;
+    rawAltM: number;
+    timestamp: number;
+    altitudeAccuracy?: number | null;
   }
-  return (sorted[mid - 1]! + sorted[mid]!) / 2;
+): AltitudeFilterState {
+  const { lat, lon, rawAltM, timestamp, altitudeAccuracy } = sample;
+  const tightAccuracy =
+    altitudeAccuracy !== null &&
+    altitudeAccuracy !== undefined &&
+    altitudeAccuracy > 0 &&
+    altitudeAccuracy <= 15;
+
+  // First valid altitude sample initializes the filter immediately
+  if (
+    state.filteredRawAltM === null ||
+    state.lastLat === null ||
+    state.lastLon === null ||
+    state.lastRawAltM === null ||
+    state.lastTimestamp === null
+  ) {
+    return {
+      filteredRawAltM: rawAltM,
+      lastLat: lat,
+      lastLon: lon,
+      lastRawAltM: rawAltM,
+      lastTimestamp: timestamp,
+      pendingOutliers: [],
+    };
+  }
+
+  // Ignore out-of-order older samples
+  if (timestamp < state.lastTimestamp) {
+    return state;
+  }
+
+  const plausible = isPlausibleAltitudeTransition(
+    {
+      lat: state.lastLat,
+      lon: state.lastLon,
+      altM: state.filteredRawAltM,
+      timestamp: state.lastTimestamp,
+    },
+    { lat, lon, altM: rawAltM, timestamp }
+  );
+
+  if (!plausible) {
+    // Hold rejected spike; if 2+ recent readings form a genuine varying 3D cluster
+    // (recovering from a bogus startup lock), snap to the new altitude.
+    const recentOutliers = state.pendingOutliers
+      .filter((o) => timestamp - o.timestamp <= 120_000)
+      .slice(-3);
+    const nextPending = [
+      ...recentOutliers,
+      { rawAltM, lat, lon, timestamp, tightAccuracy },
+    ];
+    const cluster = nextPending.filter((o) => Math.abs(o.rawAltM - rawAltM) <= 25);
+    const minC = Math.min(...cluster.map((o) => o.rawAltM));
+    const maxC = Math.max(...cluster.map((o) => o.rawAltM));
+    // Reject stuck identical fallback floats (e.g. repeated exact 12.0 m FLP values)
+    const hasGenuineVariation = maxC - minC >= 0.5;
+
+    if (cluster.length >= 2 && hasGenuineVariation) {
+      const avgAlt = cluster.reduce((sum, o) => sum + o.rawAltM, 0) / cluster.length;
+      return {
+        filteredRawAltM: avgAlt,
+        lastLat: lat,
+        lastLon: lon,
+        lastRawAltM: rawAltM,
+        lastTimestamp: timestamp,
+        pendingOutliers: [],
+      };
+    }
+
+    return {
+      ...state,
+      pendingOutliers: nextPending,
+    };
+  }
+
+  // Responsive time-weighted EMA (tau = 10s -> <1.5m lag during climbing, smooths jitter)
+  const dtSec = Math.max(1, (timestamp - state.lastTimestamp) / 1000);
+  let alpha = 1 - Math.exp(-dtSec / 10);
+  alpha = Math.min(0.85, Math.max(0.35, alpha));
+  if (tightAccuracy && alpha < 0.7) {
+    alpha = 0.7;
+  }
+
+  const nextFiltered = state.filteredRawAltM + alpha * (rawAltM - state.filteredRawAltM);
+  return {
+    filteredRawAltM: nextFiltered,
+    lastLat: lat,
+    lastLon: lon,
+    lastRawAltM: rawAltM,
+    lastTimestamp: timestamp,
+    pendingOutliers: [],
+  };
 }
 
 export interface CalibrationCheckResult {
@@ -268,7 +408,8 @@ const MAX_PLAUSIBLE_SPEED_MS = 35; // ~126 km/h teleport filter
 
 /**
  * Decides whether a GPS sample should be appended to the recorded activity track,
- * filtering out coarse fixes, duplicate timestamps, and teleport glitches.
+ * filtering out coarse fixes, duplicate timestamps, impossible vertical glitches,
+ * and teleport outliers.
  */
 export function buildNextTrackPoints(
   existing: readonly RecordedTrackPoint[],
@@ -284,12 +425,33 @@ export function buildNextTrackPoints(
   }
 
   const rawAlt = extractValidRawAltitudeM(sample, platform);
-  const ele = rawAlt !== null ? Math.round(rawAlt + altitudeOffsetM) : null;
+  let ele = rawAlt !== null ? Math.round(rawAlt + altitudeOffsetM) : null;
   const ts = Number.isFinite(sample.timestamp) ? Math.round(sample.timestamp) : Date.now();
 
+  const latRounded = Math.round(sample.lat * 1e6) / 1e6;
+  const lonRounded = Math.round(sample.lon * 1e6) / 1e6;
+
+  // Reject physically impossible vertical jumps (e.g. Android FLP dropping 448 m -> 12 m)
+  if (ele !== null && existing.length > 0) {
+    for (let i = existing.length - 1; i >= 0; i--) {
+      const prevPt = existing[i]!;
+      if (prevPt.ele !== null) {
+        if (
+          !isPlausibleAltitudeTransition(
+            { lat: prevPt.lat, lon: prevPt.lon, altM: prevPt.ele, timestamp: prevPt.ts },
+            { lat: latRounded, lon: lonRounded, altM: ele, timestamp: ts }
+          )
+        ) {
+          ele = null;
+        }
+        break;
+      }
+    }
+  }
+
   const candidate: RecordedTrackPoint = {
-    lat: Math.round(sample.lat * 1e6) / 1e6,
-    lon: Math.round(sample.lon * 1e6) / 1e6,
+    lat: latRounded,
+    lon: lonRounded,
     ele,
     ts,
   };

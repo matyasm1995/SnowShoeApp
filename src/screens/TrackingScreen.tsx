@@ -115,8 +115,8 @@ export function TrackingScreen() {
     [lastCompletedTrack]
   );
 
-  const handleCalibratePress = () => {
-    const result = calibrateAtParking(activeRoute);
+  const handleCalibratePress = async () => {
+    const result = await calibrateAtParking(activeRoute);
     if (!result.ok) {
       Alert.alert('Cannot Zero Altitude Here', result.reason ?? 'Wait for a better 3D GPS lock.');
       return;
@@ -177,18 +177,16 @@ export function TrackingScreen() {
       ) : (
         <View style={styles.controlsRow}>
           <Pressable
-            onPress={handleCalibratePress}
+            onPress={() => void handleCalibratePress()}
             onLongPress={() => {
               if (isCalibrated) {
                 resetAltitudeCalibration();
                 Alert.alert('Calibration Reset', 'Switched back to standard Tromsø geoid estimate.');
               }
             }}
-            disabled={rawAltitudeM === null}
             style={({ pressed }) => [
               touchTarget,
               styles.btnCalibrate,
-              rawAltitudeM === null && styles.btnDisabled,
               pressed && styles.pressed,
             ]}
           >
