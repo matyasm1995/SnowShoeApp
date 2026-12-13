@@ -4,6 +4,7 @@ import { SHIP_CONTACTS } from '../data/contacts';
 import type { TourCategory } from '../data/routes';
 import { osloDateKey } from '../utils/format';
 
+const STORAGE_KEY_COMPACT_V9 = 'cache:schedule_compact_v9';
 const STORAGE_KEY_RAW_MATRIX = 'cache:schedule_matrix_v8';
 const STORAGE_KEY_NOTES_MATRIX = 'cache:schedule_notes_v8';
 const STORAGE_KEY_COMMENTS_LIST = 'cache:schedule_comments_v8';
@@ -233,13 +234,36 @@ function inflateCompactV2(
   return { values, notes, backgrounds, fontLines };
 }
 
-export async function downloadSchedule(): Promise<SyncPayload> {
-  const [cachedPayload, prevHash] = await Promise.all([
-    getCachedSchedule(),
-    AsyncStorage.getItem(STORAGE_KEY_SYNC_HASH).catch(() => null),
-  ]);
+interface StoredCompactScheduleV9 {
+  totalColumns: number;
+  rows: CompactV2Row[];
+  comments: SheetCommentItem[];
+  managerNotes: string[][];
+}
+
+let memoryScheduleCache: SyncPayload | null = null;
+let memoryHashCache: string | null = null;
+
+export async function downloadSchedule(options?: { force?: boolean }): Promise<SyncPayload> {
+  const force = options?.force === true;
+
+  // Use in-memory cache/hash when available so fetch() starts in 0ms without hitting SQLite
+  let cachedPayload = memoryScheduleCache;
+  let prevHash = memoryHashCache;
+  if (!cachedPayload) {
+    const [loadedPayload, loadedHash] = await Promise.all([
+      getCachedSchedule(),
+      AsyncStorage.getItem(STORAGE_KEY_SYNC_HASH).catch(() => null),
+    ]);
+    cachedPayload = loadedPayload;
+    prevHash = loadedHash;
+    memoryHashCache = loadedHash;
+  }
 
   const queryParts = ['v=2', 'days=40'];
+  if (force) {
+    queryParts.push('force=1');
+  }
   if (cachedPayload && prevHash) {
     queryParts.push(`hash=${encodeURIComponent(prevHash)}`);
   }
@@ -259,12 +283,14 @@ export async function downloadSchedule(): Promise<SyncPayload> {
 
   if (json.status === 'not_modified' && cachedPayload) {
     const syncedAt = new Date().toISOString();
-    await AsyncStorage.setItem(STORAGE_KEY_SYNC_TIME, syncedAt);
-    return {
+    const updated: SyncPayload = {
       ...cachedPayload,
       syncedAt,
       fromCache: false,
     };
+    memoryScheduleCache = updated;
+    void AsyncStorage.setItem(STORAGE_KEY_SYNC_TIME, syncedAt).catch(() => {});
+    return updated;
   }
 
   if (json.status !== 'success') {
@@ -275,16 +301,29 @@ export async function downloadSchedule(): Promise<SyncPayload> {
   let notes: string[][];
   let backgrounds: string[][];
   let fontLines: string[][];
+  let compactToPersist: StoredCompactScheduleV9 | null = null;
+
+  const comments: SheetCommentItem[] = Array.isArray(json.comments)
+    ? (json.comments as SheetCommentItem[])
+    : [];
+  const managerNotes: string[][] = Array.isArray(json.managerNotes)
+    ? (json.managerNotes as string[][])
+    : [];
 
   if (json.format === 'v2' && Array.isArray(json.rows)) {
-    const inflated = inflateCompactV2(
-      json.rows as CompactV2Row[],
-      typeof json.totalColumns === 'number' ? json.totalColumns : 120
-    );
+    const totalColumns = typeof json.totalColumns === 'number' ? json.totalColumns : 110;
+    const compactRows = json.rows as CompactV2Row[];
+    const inflated = inflateCompactV2(compactRows, totalColumns);
     values = inflated.values;
     notes = inflated.notes;
     backgrounds = inflated.backgrounds;
     fontLines = inflated.fontLines;
+    compactToPersist = {
+      totalColumns,
+      rows: compactRows,
+      comments,
+      managerNotes,
+    };
   } else if (Array.isArray(json.values)) {
     values = json.values as string[][];
     notes = Array.isArray(json.notes) ? (json.notes as string[][]) : [];
@@ -295,27 +334,9 @@ export async function downloadSchedule(): Promise<SyncPayload> {
   }
 
   const syncedAt = new Date().toISOString();
-  const comments: SheetCommentItem[] = Array.isArray(json.comments)
-    ? (json.comments as SheetCommentItem[])
-    : [];
-  const managerNotes: string[][] = Array.isArray(json.managerNotes)
-    ? (json.managerNotes as string[][])
-    : [];
+  const nextHash = typeof json.hash === 'string' && json.hash.length > 0 ? json.hash : null;
 
-  await AsyncStorage.setItem(STORAGE_KEY_RAW_MATRIX, JSON.stringify(values));
-  await AsyncStorage.setItem(STORAGE_KEY_NOTES_MATRIX, JSON.stringify(notes));
-  await AsyncStorage.setItem(STORAGE_KEY_COMMENTS_LIST, JSON.stringify(comments));
-  await AsyncStorage.setItem(STORAGE_KEY_MANAGER_NOTES, JSON.stringify(managerNotes));
-  await AsyncStorage.setItem(STORAGE_KEY_BG_COLORS, JSON.stringify(backgrounds));
-  await AsyncStorage.setItem(STORAGE_KEY_FONT_LINES, JSON.stringify(fontLines));
-  await AsyncStorage.setItem(STORAGE_KEY_SYNC_TIME, syncedAt);
-  if (typeof json.hash === 'string' && json.hash.length > 0) {
-    await AsyncStorage.setItem(STORAGE_KEY_SYNC_HASH, json.hash);
-  } else {
-    await AsyncStorage.removeItem(STORAGE_KEY_SYNC_HASH);
-  }
-
-  return {
+  const freshPayload: SyncPayload = {
     values,
     notes,
     comments,
@@ -325,29 +346,114 @@ export async function downloadSchedule(): Promise<SyncPayload> {
     syncedAt,
     fromCache: false,
   };
+
+  memoryScheduleCache = freshPayload;
+  memoryHashCache = nextHash;
+
+  // Persist compact sparse payload to disk in the background so UI updates immediately
+  if (compactToPersist) {
+    const pairs: [string, string][] = [
+      [STORAGE_KEY_COMPACT_V9, JSON.stringify(compactToPersist)],
+      [STORAGE_KEY_SYNC_TIME, syncedAt],
+    ];
+    if (nextHash) {
+      pairs.push([STORAGE_KEY_SYNC_HASH, nextHash]);
+    }
+    void AsyncStorage.multiSet(pairs)
+      .then(() => {
+        if (!nextHash) {
+          return AsyncStorage.removeItem(STORAGE_KEY_SYNC_HASH);
+        }
+      })
+      .catch(() => {});
+  } else {
+    const pairs: [string, string][] = [
+      [STORAGE_KEY_RAW_MATRIX, JSON.stringify(values)],
+      [STORAGE_KEY_NOTES_MATRIX, JSON.stringify(notes)],
+      [STORAGE_KEY_COMMENTS_LIST, JSON.stringify(comments)],
+      [STORAGE_KEY_MANAGER_NOTES, JSON.stringify(managerNotes)],
+      [STORAGE_KEY_BG_COLORS, JSON.stringify(backgrounds)],
+      [STORAGE_KEY_FONT_LINES, JSON.stringify(fontLines)],
+      [STORAGE_KEY_SYNC_TIME, syncedAt],
+    ];
+    if (nextHash) {
+      pairs.push([STORAGE_KEY_SYNC_HASH, nextHash]);
+    }
+    void AsyncStorage.multiSet(pairs).catch(() => {});
+  }
+
+  return freshPayload;
 }
 
 export async function getCachedSchedule(): Promise<SyncPayload | null> {
+  if (memoryScheduleCache) {
+    return { ...memoryScheduleCache, fromCache: true };
+  }
+
   try {
-    const rawVal = await AsyncStorage.getItem(STORAGE_KEY_RAW_MATRIX);
-    const rawNotes = await AsyncStorage.getItem(STORAGE_KEY_NOTES_MATRIX);
-    const rawComments = await AsyncStorage.getItem(STORAGE_KEY_COMMENTS_LIST);
-    const rawManagerNotes = await AsyncStorage.getItem(STORAGE_KEY_MANAGER_NOTES);
-    const rawBg = await AsyncStorage.getItem(STORAGE_KEY_BG_COLORS);
-    const rawLines = await AsyncStorage.getItem(STORAGE_KEY_FONT_LINES);
-    const syncedAt = await AsyncStorage.getItem(STORAGE_KEY_SYNC_TIME);
+    // Fast path: single compact sparse key (10x smaller & faster than 6 dense v8 matrices)
+    const fastEntries = await AsyncStorage.multiGet([
+      STORAGE_KEY_COMPACT_V9,
+      STORAGE_KEY_SYNC_TIME,
+      STORAGE_KEY_SYNC_HASH,
+    ]);
+    const fastMap = new Map(fastEntries);
+    const compactRaw = fastMap.get(STORAGE_KEY_COMPACT_V9);
+    const syncedAt = fastMap.get(STORAGE_KEY_SYNC_TIME) || new Date().toISOString();
+    const savedHash = fastMap.get(STORAGE_KEY_SYNC_HASH) ?? null;
+
+    if (compactRaw) {
+      const parsed = JSON.parse(compactRaw) as StoredCompactScheduleV9;
+      if (parsed && Array.isArray(parsed.rows)) {
+        const inflated = inflateCompactV2(parsed.rows, parsed.totalColumns || 110);
+        const payload: SyncPayload = {
+          values: inflated.values,
+          notes: inflated.notes,
+          comments: Array.isArray(parsed.comments) ? parsed.comments : [],
+          backgrounds: inflated.backgrounds,
+          fontLines: inflated.fontLines,
+          managerNotes: Array.isArray(parsed.managerNotes) ? parsed.managerNotes : [],
+          syncedAt,
+          fromCache: true,
+        };
+        memoryScheduleCache = payload;
+        memoryHashCache = savedHash;
+        return payload;
+      }
+    }
+
+    // Legacy v8 fallback (batched single multiGet instead of 7 sequential reads)
+    const legacyEntries = await AsyncStorage.multiGet([
+      STORAGE_KEY_RAW_MATRIX,
+      STORAGE_KEY_NOTES_MATRIX,
+      STORAGE_KEY_COMMENTS_LIST,
+      STORAGE_KEY_MANAGER_NOTES,
+      STORAGE_KEY_BG_COLORS,
+      STORAGE_KEY_FONT_LINES,
+    ]);
+    const legacyMap = new Map(legacyEntries);
+    const rawVal = legacyMap.get(STORAGE_KEY_RAW_MATRIX);
     if (!rawVal) return null;
 
-    return {
+    const rawNotes = legacyMap.get(STORAGE_KEY_NOTES_MATRIX);
+    const rawComments = legacyMap.get(STORAGE_KEY_COMMENTS_LIST);
+    const rawManagerNotes = legacyMap.get(STORAGE_KEY_MANAGER_NOTES);
+    const rawBg = legacyMap.get(STORAGE_KEY_BG_COLORS);
+    const rawLines = legacyMap.get(STORAGE_KEY_FONT_LINES);
+
+    const payload: SyncPayload = {
       values: JSON.parse(rawVal) as string[][],
       notes: rawNotes ? (JSON.parse(rawNotes) as string[][]) : [],
       comments: rawComments ? (JSON.parse(rawComments) as SheetCommentItem[]) : [],
       backgrounds: rawBg ? (JSON.parse(rawBg) as string[][]) : [],
       fontLines: rawLines ? (JSON.parse(rawLines) as string[][]) : [],
       managerNotes: rawManagerNotes ? (JSON.parse(rawManagerNotes) as string[][]) : [],
-      syncedAt: syncedAt || new Date().toISOString(),
+      syncedAt,
       fromCache: true,
     };
+    memoryScheduleCache = payload;
+    memoryHashCache = savedHash;
+    return payload;
   } catch {
     return null;
   }

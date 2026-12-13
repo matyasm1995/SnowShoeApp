@@ -125,7 +125,7 @@ export interface ActiveTourContextValue {
   shiftDate: (days: number) => void;
   selectDate: (date: Date) => void;
   resetToToday: () => void;
-  syncNow: () => Promise<void>;
+  syncNow: (options?: { force?: boolean }) => Promise<void>;
   reloadProfileAndCache: () => Promise<void>;
   completeInitialSetup: (newProfile: GuideProfile) => Promise<void>;
   dismissNote: (id: string) => Promise<void>;
@@ -167,29 +167,39 @@ export function ActiveTourProvider({ children }: { children: ReactNode }) {
     setSubmittedReports(reports);
   }, []);
 
-  const syncNow = useCallback(async () => {
-    setSyncing(true);
-    setStatusMsg('Downloading schedule from Google...');
-    try {
-      const freshProfile = await getGuideProfile();
-      setProfile(freshProfile);
-      const fresh = await downloadSchedule();
-      setSyncData(fresh);
-      setStatusMsg(
-        `Synced ${fresh.values.length} rows & ${fresh.comments.length} comments.`
-      );
-      const flushed = await flushQueuedTripReports();
-      if (flushed > 0) {
-        await refreshReports();
+  const syncNow = useCallback(
+    async (options?: { force?: boolean }) => {
+      const force = options?.force ?? true;
+      setSyncing(true);
+      setStatusMsg('Downloading schedule from Google...');
+      try {
+        const [freshProfile, fresh] = await Promise.all([
+          getGuideProfile(),
+          downloadSchedule({ force }),
+        ]);
+        setProfile(freshProfile);
+        setSyncData(fresh);
+        setStatusMsg(
+          `Synced ${fresh.values.length} rows & ${fresh.comments.length} comments.`
+        );
+        // Flush queued trip reports in background without holding the sync spinner
+        void flushQueuedTripReports()
+          .then((flushed) => {
+            if (flushed > 0) {
+              return refreshReports();
+            }
+          })
+          .catch(() => {});
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Sync failed';
+        setStatusMsg(`Sync error: ${msg}`);
+        throw err;
+      } finally {
+        setSyncing(false);
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Sync failed';
-      setStatusMsg(`Sync error: ${msg}`);
-      throw err;
-    } finally {
-      setSyncing(false);
-    }
-  }, [refreshReports]);
+    },
+    [refreshReports]
+  );
 
   const maybeAutoSync = useCallback(
     async (cached: SyncPayload | null, configured: boolean) => {
@@ -200,7 +210,7 @@ export function ActiveTourProvider({ children }: { children: ReactNode }) {
 
       autoSyncingRef.current = true;
       try {
-        await syncNow();
+        await syncNow({ force: false });
       } catch {
         // Offline at trailhead: keep cached schedule quietly
       } finally {
@@ -259,7 +269,7 @@ export function ActiveTourProvider({ children }: { children: ReactNode }) {
       setNeedsSetup(false);
       setSetupChecked(true);
       try {
-        await syncNow();
+        await syncNow({ force: false });
       } catch {}
     },
     [syncNow]

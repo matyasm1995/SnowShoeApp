@@ -1,5 +1,6 @@
 var SPREADSHEET_ID = "1IIbTbdW2iXFpGfqyfWA1XspqtuNyXne0hloB9kRcCYE";
 var MANAGER_NOTES_SPREADSHEET_ID = "18KZNOcoEvqWNqSMBZq9tGvSkVGnE180Yd-yV8V7-TjY";
+var ENABLE_MANAGER_NOTES = false; // Disabled while guide manager is not using it (saves ~0.5s per sync)
 var GUIDE_MANUAL_DOC_ID = "1WbaLe9Ef2cTMNu4jiQwp4hpajYmUgfOWACfNz5Ij8nM";
 var GUIDE_MANUAL_FALLBACK_DOC_ID = "1QwoCOJYnax4mo4Jtr-v6ocFb5ovDHE-vTBUk_-Lv-Kc";
 var SHARED_ROSTER_PREFIX = "ROSTER_V1_";
@@ -9,7 +10,10 @@ var BUG_REPORT_FORM_URL =
   "https://docs.google.com/forms/d/e/1FAIpQLSdBPkVDPkJrYCK2LKHsAEi3Lze0x_d-ZMTfdiD-WJz_EYFVRg/formResponse";
 
 var MAX_ROWS = 260;
-var MAX_COLS = 120; // Covers staff columns BQ through CZ and ship column BB
+var MAX_COLS = 110; // Covers staff columns BQ..CZ (up to col 106) and ship column BB
+var STYLE_MAX_COLS = 68; // Notes, backgrounds, and strikethrough are only used in cols 1..68 (tours & guide notes)
+var FULL_V2_CACHE_TTL_SEC = 60; // Shared cache for automatic syncs; manual Sync sends force=1 for live read
+var CACHE_CHUNK_CHARS = 85000;
 
 var MONTH_NAMES = [
   "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
@@ -33,6 +37,55 @@ function computeMd5Hex(inputStr) {
   return hex;
 }
 
+function getChunkedScriptCache(baseKey) {
+  try {
+    var cache = CacheService.getScriptCache();
+    var metaRaw = cache.get(baseKey + "_meta");
+    if (!metaRaw) return null;
+    var meta = JSON.parse(metaRaw);
+    if (!meta || !meta.chunks || meta.chunks < 1) return null;
+    return { meta: meta, cache: cache };
+  } catch (e) {
+    return null;
+  }
+}
+
+function readChunkedScriptCachePayload(baseKey, meta, cache) {
+  try {
+    var keys = [];
+    for (var i = 0; i < meta.chunks; i++) {
+      keys.push(baseKey + "_" + i);
+    }
+    var map = cache.getAll(keys);
+    var out = "";
+    for (var j = 0; j < keys.length; j++) {
+      var part = map[keys[j]];
+      if (part === undefined || part === null) return null;
+      out += part;
+    }
+    return out;
+  } catch (e) {
+    return null;
+  }
+}
+
+function putChunkedScriptCache(baseKey, payloadStr, hash, ttlSec) {
+  try {
+    if (!payloadStr || payloadStr.length > CACHE_CHUNK_CHARS * 4) return;
+    var cache = CacheService.getScriptCache();
+    var chunks = Math.ceil(payloadStr.length / CACHE_CHUNK_CHARS);
+    var toPut = {};
+    for (var i = 0; i < chunks; i++) {
+      toPut[baseKey + "_" + i] = payloadStr.substring(
+        i * CACHE_CHUNK_CHARS,
+        (i + 1) * CACHE_CHUNK_CHARS
+      );
+    }
+    toPut[baseKey + "_meta"] = JSON.stringify({ chunks: chunks, hash: hash || "" });
+    cache.putAll(toPut, ttlSec);
+  } catch (e) {}
+}
+
 function buildWindowDateSet(daysAhead) {
   var allowed = {};
   var now = new Date();
@@ -47,6 +100,113 @@ function buildWindowDateSet(daysAhead) {
     }
   }
   return allowed;
+}
+
+function fetchSheetCommentsForTab(tabName) {
+  var comments = [];
+  var result = Sheets.Spreadsheets.get(SPREADSHEET_ID, {
+    commentsViewMode: "COMMENTS_VIEW_MODE_INCLUDED",
+    fields:
+      "comments(commentId,anchorId,status,plainTextQuote," +
+      "headPost(postId,content,author(displayName,user,me)," +
+      "createTime,updateTime)," +
+      "replies(postId,content,author(displayName,user,me)," +
+      "createTime,updateTime))," +
+      "sheets(properties(sheetId,title)," +
+      "commentAnchors(anchorId,range(sheetId,startRowIndex," +
+      "endRowIndex,startColumnIndex,endColumnIndex)))"
+  });
+
+  var anchorMap = {};
+  (result.sheets || []).forEach(function(s) {
+    var sheetName = s.properties.title;
+    (s.commentAnchors || []).forEach(function(anchor) {
+      anchorMap[anchor.anchorId] = {
+        sheet: sheetName,
+        range: anchor.range
+      };
+    });
+  });
+
+  function columnLetter(n) {
+    var letter = "";
+    while (n > 0) {
+      var remainder = (n - 1) % 26;
+      letter = String.fromCharCode(65 + remainder) + letter;
+      n = Math.floor((n - 1) / 26);
+    }
+    return letter;
+  }
+
+  function formatPost(post) {
+    if (!post) return null;
+    return {
+      postId: post.postId || "",
+      content: post.content || "",
+      author: post.author ? post.author.displayName || "" : "",
+      authorId: post.author ? post.author.user || "" : "",
+      createdTime: post.createTime || "",
+      updatedTime: post.updateTime || ""
+    };
+  }
+
+  (result.comments || []).forEach(function(c) {
+    var location = anchorMap[c.anchorId] || null;
+    if (location && location.sheet !== tabName) {
+      return;
+    }
+
+    var cell = null;
+    var cellRange = null;
+    var row = null;
+    var column = null;
+
+    if (location && location.range) {
+      var r = location.range;
+      var startRow = r.startRowIndex + 1;
+      var endRow = r.endRowIndex;
+      var startCol = r.startColumnIndex + 1;
+      var endCol = r.endColumnIndex;
+
+      var startCell = columnLetter(startCol) + startRow;
+      var endCell = columnLetter(endCol) + endRow;
+
+      cell = startCell === endCell ? startCell : startCell + ":" + endCell;
+      cellRange = {
+        startRow: startRow,
+        endRow: endRow,
+        startColumn: startCol,
+        endColumn: endCol
+      };
+      row = startRow;
+      column = startCol;
+    }
+
+    var headPost = formatPost(c.headPost);
+    var replies = (c.replies || []).map(function(reply) {
+      return formatPost(reply);
+    });
+
+    comments.push({
+      commentId: c.commentId || "",
+      comment: headPost ? headPost.content : "",
+      author: headPost ? headPost.author : "",
+      authorId: headPost ? headPost.authorId : "",
+      createdTime: headPost ? headPost.createTime : "",
+      updatedTime: headPost ? headPost.updateTime : "",
+      status: c.status || "UNKNOWN",
+      quotedText: c.plainTextQuote || "",
+      sheet: location ? location.sheet : null,
+      cell: cell,
+      row: row,
+      column: column,
+      cellRange: cellRange,
+      replyCount: replies.length,
+      replies: replies
+    });
+  });
+
+  return comments;
 }
 
 function doGet(e) {
@@ -65,13 +225,16 @@ function doGet(e) {
 
     var isCompactV2 = String(params.v || "") === "2";
     var isLite = isCompactV2 && String(params.lite || "") === "1";
+    var forceRefresh = String(params.force || "") === "1";
     var daysAhead = parseInt(params.days || "40", 10);
     if (!isFinite(daysAhead) || daysAhead < 7) daysAhead = 40;
     if (daysAhead > 90) daysAhead = 90;
     var clientHash = String(params.hash || "").trim();
 
     var liteCacheKey = "cal_lite_v2_" + daysAhead;
-    if (isLite) {
+    var fullCacheKey = "sched_full_v2_" + daysAhead;
+
+    if (isLite && !forceRefresh) {
       try {
         var cachedLite = CacheService.getScriptCache().get(liteCacheKey);
         if (cachedLite) {
@@ -80,6 +243,30 @@ function doGet(e) {
             .setMimeType(ContentService.MimeType.JSON);
         }
       } catch (cacheErr) {}
+    }
+
+    if (isCompactV2 && !isLite && !forceRefresh) {
+      var cachedFull = getChunkedScriptCache(fullCacheKey);
+      if (cachedFull) {
+        if (clientHash && cachedFull.meta.hash && clientHash === cachedFull.meta.hash) {
+          return ContentService
+            .createTextOutput(JSON.stringify({
+              status: "not_modified",
+              hash: cachedFull.meta.hash
+            }))
+            .setMimeType(ContentService.MimeType.JSON);
+        }
+        var cachedJson = readChunkedScriptCachePayload(
+          fullCacheKey,
+          cachedFull.meta,
+          cachedFull.cache
+        );
+        if (cachedJson) {
+          return ContentService
+            .createTextOutput(cachedJson)
+            .setMimeType(ContentService.MimeType.JSON);
+        }
+      }
     }
 
     var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
@@ -92,129 +279,10 @@ function doGet(e) {
     var tabName = sheet.getName();
     var lastRow = Math.min(sheet.getLastRow(), MAX_ROWS);
     var lastCol = Math.min(sheet.getLastColumn(), MAX_COLS);
-
-    var values = [];
-    var notes = [];
-    var backgrounds = [];
-    var fontLines = [];
-
-    if (lastRow > 0 && lastCol > 0) {
-      var range = sheet.getRange(1, 1, lastRow, lastCol);
-      values = range.getValues();
-      fontLines = range.getFontLines();
-      if (!isLite) {
-        notes = range.getNotes();
-        backgrounds = range.getBackgrounds();
-      }
-    }
-
-    var comments = [];
-    if (!isLite) {
-      var result = Sheets.Spreadsheets.get(SPREADSHEET_ID, {
-        commentsViewMode: "COMMENTS_VIEW_MODE_INCLUDED",
-        fields:
-          "comments(commentId,anchorId,status,plainTextQuote," +
-          "headPost(postId,content,author(displayName,user,me)," +
-          "createTime,updateTime)," +
-          "replies(postId,content,author(displayName,user,me)," +
-          "createTime,updateTime))," +
-          "sheets(properties(sheetId,title)," +
-          "commentAnchors(anchorId,range(sheetId,startRowIndex," +
-          "endRowIndex,startColumnIndex,endColumnIndex)))"
-      });
-
-      var anchorMap = {};
-      (result.sheets || []).forEach(function(s) {
-        var sheetName = s.properties.title;
-        (s.commentAnchors || []).forEach(function(anchor) {
-          anchorMap[anchor.anchorId] = {
-            sheet: sheetName,
-            range: anchor.range
-          };
-        });
-      });
-
-      function columnLetter(n) {
-        var letter = "";
-        while (n > 0) {
-          var remainder = (n - 1) % 26;
-          letter = String.fromCharCode(65 + remainder) + letter;
-          n = Math.floor((n - 1) / 26);
-        }
-        return letter;
-      }
-
-      function formatPost(post) {
-        if (!post) return null;
-        return {
-          postId: post.postId || "",
-          content: post.content || "",
-          author: post.author ? post.author.displayName || "" : "",
-          authorId: post.author ? post.author.user || "" : "",
-          createdTime: post.createTime || "",
-          updatedTime: post.updateTime || ""
-        };
-      }
-
-      (result.comments || []).forEach(function(c) {
-        var location = anchorMap[c.anchorId] || null;
-        if (location && location.sheet !== tabName) {
-          return;
-        }
-
-        var cell = null;
-        var cellRange = null;
-        var row = null;
-        var column = null;
-
-        if (location && location.range) {
-          var r = location.range;
-          var startRow = r.startRowIndex + 1;
-          var endRow = r.endRowIndex;
-          var startCol = r.startColumnIndex + 1;
-          var endCol = r.endColumnIndex;
-
-          var startCell = columnLetter(startCol) + startRow;
-          var endCell = columnLetter(endCol) + endRow;
-
-          cell = startCell === endCell ? startCell : startCell + ":" + endCell;
-          cellRange = {
-            startRow: startRow,
-            endRow: endRow,
-            startColumn: startCol,
-            endColumn: endCol
-          };
-          row = startRow;
-          column = startCol;
-        }
-
-        var headPost = formatPost(c.headPost);
-        var replies = (c.replies || []).map(function(reply) {
-          return formatPost(reply);
-        });
-
-        comments.push({
-          commentId: c.commentId || "",
-          comment: headPost ? headPost.content : "",
-          author: headPost ? headPost.author : "",
-          authorId: headPost ? headPost.authorId : "",
-          createdTime: headPost ? headPost.createTime : "",
-          updatedTime: headPost ? headPost.updateTime : "",
-          status: c.status || "UNKNOWN",
-          quotedText: c.plainTextQuote || "",
-          sheet: location ? location.sheet : null,
-          cell: cell,
-          row: row,
-          column: column,
-          cellRange: cellRange,
-          replyCount: replies.length,
-          replies: replies
-        });
-      });
-    }
+    var styleLastCol = Math.min(lastCol, STYLE_MAX_COLS);
 
     var managerNotes = [];
-    if (!isLite) {
+    if (ENABLE_MANAGER_NOTES && !isLite) {
       try {
         var notesSs = SpreadsheetApp.openById(MANAGER_NOTES_SPREADSHEET_ID);
         var notesSheet = notesSs.getSheets()[0];
@@ -228,14 +296,18 @@ function doGet(e) {
       }
     }
 
-    // Compact v2 response: ~90-95% smaller payload + MD5 not_modified check
+    // Compact v2 response: window-sliced sheet read (~85% fewer cells) + MD5 not_modified check
     if (isCompactV2) {
+      var abValues = (lastRow > 0 && lastCol > 0)
+        ? sheet.getRange(1, 1, lastRow, Math.min(2, lastCol)).getValues()
+        : [];
+
       var allowedDates = buildWindowDateSet(daysAhead);
       var keptIndices = [];
       var keptIndexSet = {};
 
       function keepRow(idx) {
-        if (idx >= 0 && idx < values.length && !keptIndexSet[idx]) {
+        if (idx >= 0 && idx < abValues.length && !keptIndexSet[idx]) {
           keptIndexSet[idx] = true;
           keptIndices.push(idx);
         }
@@ -249,8 +321,8 @@ function doGet(e) {
       var currentMonthHeaderIdx = -1;
       var matchedDateRows = 0;
 
-      for (var ri = 2; ri < values.length; ri++) {
-        var rowArr = values[ri] || [];
+      for (var ri = 2; ri < abValues.length; ri++) {
+        var rowArr = abValues[ri] || [];
         var col0 = String(rowArr[0] || "").trim().toUpperCase();
         if (MONTH_NAMES.indexOf(col0) !== -1) {
           currentMonth = col0;
@@ -269,12 +341,60 @@ function doGet(e) {
 
       // Fallback: if sheet date headers didn't match (e.g. off-season tab), include all rows
       if (matchedDateRows === 0) {
-        for (var fi = 2; fi < values.length; fi++) {
+        for (var fi = 2; fi < abValues.length; fi++) {
           keepRow(fi);
         }
       }
 
       keptIndices.sort(function(a, b) { return a - b; });
+
+      // Read only the exact contiguous row slice needed (headers + active date window)
+      // and only columns 1..68 for notes/backgrounds/strikethrough.
+      var bodyStartIdx = -1;
+      var bodyEndIdx = -1;
+      for (var bi = 0; bi < keptIndices.length; bi++) {
+        if (keptIndices[bi] >= 2) {
+          if (bodyStartIdx === -1) bodyStartIdx = keptIndices[bi];
+          bodyEndIdx = keptIndices[bi];
+        }
+      }
+
+      var headerValues = [];
+      var bodyValues = [];
+      var bodyNotes = [];
+      var bodyBackgrounds = [];
+      var bodyFontLines = [];
+      var singleBlock = false;
+
+      if (lastRow > 0 && lastCol > 0) {
+        if (bodyStartIdx === -1) {
+          headerValues = sheet.getRange(1, 1, Math.min(2, lastRow), lastCol).getValues();
+        } else if (bodyStartIdx <= 4) {
+          // Date window starts right near top of sheet: read rows 1..(bodyEndIdx+1) in one range
+          singleBlock = true;
+          var blockRows = bodyEndIdx + 1;
+          bodyValues = sheet.getRange(1, 1, blockRows, lastCol).getValues();
+          var blockStyleRange = sheet.getRange(1, 1, blockRows, styleLastCol);
+          bodyFontLines = blockStyleRange.getFontLines();
+          if (!isLite) {
+            bodyNotes = blockStyleRange.getNotes();
+            bodyBackgrounds = blockStyleRange.getBackgrounds();
+          }
+        } else {
+          // Read 2 header rows (values only) + contiguous active date window
+          headerValues = sheet.getRange(1, 1, 2, lastCol).getValues();
+          var bodyCount = bodyEndIdx - bodyStartIdx + 1;
+          bodyValues = sheet.getRange(bodyStartIdx + 1, 1, bodyCount, lastCol).getValues();
+          var bodyStyleRange = sheet.getRange(bodyStartIdx + 1, 1, bodyCount, styleLastCol);
+          bodyFontLines = bodyStyleRange.getFontLines();
+          if (!isLite) {
+            bodyNotes = bodyStyleRange.getNotes();
+            bodyBackgrounds = bodyStyleRange.getBackgrounds();
+          }
+        }
+      }
+
+      var comments = isLite ? [] : fetchSheetCommentsForTab(tabName);
 
       var origRow1ToCompactRow1 = {};
       var compactRows = [];
@@ -283,10 +403,28 @@ function doGet(e) {
         var origIdx = keptIndices[k];
         origRow1ToCompactRow1[origIdx + 1] = k + 1;
 
-        var vRow = values[origIdx] || [];
-        var nRow = notes[origIdx] || [];
-        var bRow = backgrounds[origIdx] || [];
-        var fRow = fontLines[origIdx] || [];
+        var vRow;
+        var nRow;
+        var bRow;
+        var fRow;
+
+        if (singleBlock) {
+          vRow = bodyValues[origIdx] || [];
+          nRow = bodyNotes[origIdx] || [];
+          bRow = bodyBackgrounds[origIdx] || [];
+          fRow = bodyFontLines[origIdx] || [];
+        } else if (origIdx < 2) {
+          vRow = headerValues[origIdx] || [];
+          nRow = [];
+          bRow = [];
+          fRow = [];
+        } else {
+          var rel = origIdx - bodyStartIdx;
+          vRow = bodyValues[rel] || [];
+          nRow = bodyNotes[rel] || [];
+          bRow = bodyBackgrounds[rel] || [];
+          fRow = bodyFontLines[rel] || [];
+        }
 
         var sparseV = {};
         var sparseN = {};
@@ -302,21 +440,23 @@ function doGet(e) {
             if (vStr.length > 0) sparseV[ci] = vStr;
           }
 
-          var nStr = String(nRow[ci] || "").trim();
-          if (nStr.length > 0) {
-            sparseN[ci] = nStr;
-            hasN = true;
-          }
+          if (ci < styleLastCol) {
+            var nStr = String(nRow[ci] || "").trim();
+            if (nStr.length > 0) {
+              sparseN[ci] = nStr;
+              hasN = true;
+            }
 
-          var bStr = String(bRow[ci] || "").trim().toLowerCase();
-          if (bStr.length > 0 && bStr !== "#ffffff" && bStr !== "#fff") {
-            sparseB[ci] = bStr;
-            hasB = true;
-          }
+            var bStr = String(bRow[ci] || "").trim().toLowerCase();
+            if (bStr.length > 0 && bStr !== "#ffffff" && bStr !== "#fff") {
+              sparseB[ci] = bStr;
+              hasB = true;
+            }
 
-          var fStr = String(fRow[ci] || "").toLowerCase();
-          if (fStr.indexOf("line-through") !== -1) {
-            strikeCols.push(ci);
+            var fStr = String(fRow[ci] || "").toLowerCase();
+            if (fStr.indexOf("line-through") !== -1) {
+              strikeCols.push(ci);
+            }
           }
         }
 
@@ -376,6 +516,20 @@ function doGet(e) {
       };
 
       var payloadHash = computeMd5Hex(JSON.stringify(corePayload));
+      var fullResponseJson = JSON.stringify({
+        status: "success",
+        format: "v2",
+        hash: payloadHash,
+        tabUsed: tabName,
+        totalColumns: lastCol,
+        rows: compactRows,
+        comments: compactComments,
+        managerNotes: managerNotes
+      });
+
+      // Populate short shared cache for other guides' automatic syncs
+      putChunkedScriptCache(fullCacheKey, fullResponseJson, payloadHash, FULL_V2_CACHE_TTL_SEC);
+
       if (clientHash && clientHash === payloadHash) {
         return ContentService
           .createTextOutput(JSON.stringify({
@@ -386,20 +540,23 @@ function doGet(e) {
       }
 
       return ContentService
-        .createTextOutput(JSON.stringify({
-          status: "success",
-          format: "v2",
-          hash: payloadHash,
-          tabUsed: tabName,
-          totalColumns: lastCol,
-          rows: compactRows,
-          comments: compactComments,
-          managerNotes: managerNotes
-        }))
+        .createTextOutput(fullResponseJson)
         .setMimeType(ContentService.MimeType.JSON);
     }
 
     // Legacy v1 response for older app versions
+    var values = [];
+    var notes = [];
+    var backgrounds = [];
+    var fontLines = [];
+    if (lastRow > 0 && lastCol > 0) {
+      var range = sheet.getRange(1, 1, lastRow, lastCol);
+      values = range.getValues();
+      fontLines = range.getFontLines();
+      notes = range.getNotes();
+      backgrounds = range.getBackgrounds();
+    }
+    var comments = fetchSheetCommentsForTab(tabName);
     var foundNotes = [];
     for (var nr = 0; nr < notes.length; nr++) {
       for (var nc = 0; nc < notes[nr].length; nc++) {
