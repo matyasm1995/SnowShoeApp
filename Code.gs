@@ -1222,7 +1222,8 @@ function pushSplitDriverClause(cellText) {
     her: true, him: true, his: true, she: true, you: true, our: true, its: true, them: true, they: true,
     ski: true, skis: true, bike: true, bikes: true, snowshoe: true, snowshoes: true,
     gear: true, equipment: true, bag: true, bags: true, sled: true,
-    guest: true, guests: true, everyone: true, everybody: true, people: true, group: true
+    guest: true, guests: true, everyone: true, everybody: true, people: true, group: true,
+    trailer: true, trailers: true, roofbox: true, skibox: true, customers: true, customer: true, clients: true, client: true
   };
   var nonDriverLowerOnly = {
     go: true, be: true, is: true, "in": true, on: true, or: true, by: true, of: true,
@@ -1243,26 +1244,47 @@ function pushSplitDriverClause(cellText) {
     next: true, last: true, just: true, only: true, also: true, then: true, when: true,
     from: true, "with": true, our: true, extra: true, "private": true
   };
-  var guideText = String(cellText || "").replace(
+  function extractDriverParts(raw) {
+    return String(raw || "").split(/[^A-Za-zÆØÅæøå]+/).filter(function(t) {
+      if (t.length < 2) return false;
+      var low = t.toLowerCase();
+      if (nonDriverAnyCase[low]) return false;
+      if (t === low && nonDriverLowerOnly[low]) return false;
+      return true;
+    });
+  }
+  function recordDriverParts(parts, dir1, dir2) {
+    var d1 = String(dir1 || "").toLowerCase();
+    var d2 = String(dir2 || "").toLowerCase();
+    for (var pi = 0; pi < parts.length; pi++) {
+      var key = parts[pi].toLowerCase();
+      if (!driverDirSets[key]) driverDirSets[key] = {};
+      if (d1 === "up" || d1 === "down") driverDirSets[key][d1] = true;
+      if (d2 === "up" || d2 === "down") driverDirSets[key][d2] = true;
+    }
+    driverChunks.push(parts.join("/"));
+  }
+  // Step 1: Handle "Kt drives with Heli" -> Kt is the guide riding with driver Heli
+  var afterRidesWith = String(cellText || "").replace(
+    /([A-Za-zÆØÅæøå]{2,}(?:\s*\/\s*[A-Za-zÆØÅæøå]{2,})*)\s+\b(?:drives?|drivers?|driving)\b(?:\s+\b(up|down)\b)?\s+\bwith\b\s+([A-Za-zÆØÅæøå]{2,}(?:\s*\/\s*[A-Za-zÆØÅæøå]{2,})*)(?:\s+\b(up|down)\b)?(?:\s*(?:&|\/|\+|and)\s*\b(up|down)\b)?/gi,
+    function(fullMatch, riderRaw, dirBeforeWith, driverRaw, dirAfterDriver, dirSecond) {
+      var parts = extractDriverParts(driverRaw);
+      if (parts.length === 0) return fullMatch;
+      recordDriverParts(
+        parts,
+        dirBeforeWith || dirAfterDriver,
+        dirBeforeWith && dirAfterDriver ? dirAfterDriver : dirSecond
+      );
+      return " " + riderRaw + " ";
+    }
+  );
+  // Step 2: Standard driver clauses ("Mh drives", "To drives up", "Mh down")
+  var guideText = afterRidesWith.replace(
     /([A-Za-zÆØÅæøå]{2,}(?:\s*\/\s*[A-Za-zÆØÅæøå]{2,})*)\s+(?:\b(?:drives?|drivers?|driving)\b(?:\s+\b(?:her|him|them|us|everyone|everybody|all|guests?|pax|group|people|gear|skis|snowshoes|bikes|equipment|bags?)\b)?(?:\s+\b(up|down)\b)?|\b(up|down)\b)(?:\s*(?:&|\/|\+|and)\s*\b(up|down)\b)?/gi,
     function(fullMatch, groupRaw, dirAfterVerb, dirStandalone, dirSecond) {
-      var parts = String(groupRaw || "").split(/[^A-Za-zÆØÅæøå]+/).filter(function(t) {
-        if (t.length < 2) return false;
-        var low = t.toLowerCase();
-        if (nonDriverAnyCase[low]) return false;
-        if (t === low && nonDriverLowerOnly[low]) return false;
-        return true;
-      });
+      var parts = extractDriverParts(groupRaw);
       if (parts.length === 0) return fullMatch;
-      var d1 = String(dirAfterVerb || dirStandalone || "").toLowerCase();
-      var d2 = String(dirSecond || "").toLowerCase();
-      for (var pi = 0; pi < parts.length; pi++) {
-        var key = parts[pi].toLowerCase();
-        if (!driverDirSets[key]) driverDirSets[key] = {};
-        if (d1 === "up" || d1 === "down") driverDirSets[key][d1] = true;
-        if (d2 === "up" || d2 === "down") driverDirSets[key][d2] = true;
-      }
-      driverChunks.push(parts.join("/"));
+      recordDriverParts(parts, dirAfterVerb || dirStandalone, dirSecond);
       return " ";
     }
   );

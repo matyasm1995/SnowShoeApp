@@ -1609,12 +1609,15 @@ export interface ParsedTourCellRoles {
   driverLabel: string | null;
 }
 
+const RIDES_WITH_DRIVER_REGEX =
+  /([A-Za-zÆØÅæøå]{2,}(?:\s*\/\s*[A-Za-zÆØÅæøå]{2,})*)\s+\b(?:drives?|drivers?|driving)\b(?:\s+\b(up|down)\b)?\s+\bwith\b\s+([A-Za-zÆØÅæøå]{2,}(?:\s*\/\s*[A-Za-zÆØÅæøå]{2,})*)(?:\s+\b(up|down)\b)?(?:\s*(?:&|\/|\+|and)\s*\b(up|down)\b)?/gi;
+
 const DRIVER_CLAUSE_REGEX =
   /([A-Za-zÆØÅæøå]{2,}(?:\s*\/\s*[A-Za-zÆØÅæøå]{2,})*)\s+(?:\b(?:drives?|drivers?|driving)\b(?:\s+\b(?:her|him|them|us|everyone|everybody|all|guests?|pax|group|people|gear|skis|snowshoes|bikes|equipment|bags?)\b)?(?:\s+\b(up|down)\b)?|\b(up|down)\b)(?:\s*(?:&|\/|\+|and)\s*\b(up|down)\b)?/gi;
 
 /**
  * Splits cells like "Le, He drives", "Kt + Mh drives", "Kt Mh drives", "Ls He/Mh drive",
- * "kt To drives up, Mh down", "kt to up, mh down", or "mh up, taxi down"
+ * "Kt drives with Heli", "kt To drives up, Mh down", "kt to up, mh down", or "mh up, taxi down"
  * into separate guide and driver groups while ignoring non-person phrases like "minibus driver" or "taxi down".
  */
 export function parseTourCellRoles(
@@ -1626,7 +1629,60 @@ export function parseTourCellRoles(
   const drivers: string[] = [];
   const seenDrivers = new Set<string>();
 
-  const guideText = cellText.replace(
+  const recordDrivers = (
+    candidateDrivers: string[],
+    firstDirRaw?: string,
+    secondDirRaw?: string
+  ) => {
+    const joined = candidateDrivers.join('/');
+    const firstDir = (firstDirRaw || '').toLowerCase();
+    const secondDir = (secondDirRaw || '').toLowerCase();
+    const label =
+      firstDir && (!secondDir || secondDir === firstDir)
+        ? `${joined} (${firstDir})`
+        : joined;
+
+    driverTextChunks.push(joined);
+    driverLabelChunks.push(label);
+    for (const d of candidateDrivers) {
+      const lower = d.toLowerCase();
+      if (!seenDrivers.has(lower)) {
+        seenDrivers.add(lower);
+        drivers.push(d);
+      }
+    }
+  };
+
+  // Step 1: Handle "Kt drives with Heli" -> Kt is the guide riding with driver Heli
+  // (ignores vehicle/object phrases like "Lk drives with Caravelle 2" or "Mh drives with guests")
+  const afterRidesWith = cellText.replace(
+    RIDES_WITH_DRIVER_REGEX,
+    (
+      fullMatch,
+      riderRaw: string,
+      dirBeforeWith?: string,
+      driverRaw?: string,
+      dirAfterDriver?: string,
+      dirSecond?: string
+    ) => {
+      const candidateDrivers = extractDriverCandidatesFromGroup(
+        driverRaw || '',
+        staffFirstNamesLower
+      );
+      if (candidateDrivers.length === 0) {
+        return fullMatch;
+      }
+      recordDrivers(
+        candidateDrivers,
+        dirBeforeWith || dirAfterDriver,
+        dirBeforeWith && dirAfterDriver ? dirAfterDriver : dirSecond
+      );
+      return ` ${riderRaw} `;
+    }
+  );
+
+  // Step 2: Standard driver clauses ("Mh drives", "To drives up", "Mh down")
+  const guideText = afterRidesWith.replace(
     DRIVER_CLAUSE_REGEX,
     (
       fullMatch,
@@ -1644,23 +1700,7 @@ export function parseTourCellRoles(
         return fullMatch;
       }
 
-      const joined = candidateDrivers.join('/');
-      const firstDir = (dirAfterVerb || dirStandalone || '').toLowerCase();
-      const secondDir = (dirSecond || '').toLowerCase();
-      const label =
-        firstDir && (!secondDir || secondDir === firstDir)
-          ? `${joined} (${firstDir})`
-          : joined;
-
-      driverTextChunks.push(joined);
-      driverLabelChunks.push(label);
-      for (const d of candidateDrivers) {
-        const lower = d.toLowerCase();
-        if (!seenDrivers.has(lower)) {
-          seenDrivers.add(lower);
-          drivers.push(d);
-        }
-      }
+      recordDrivers(candidateDrivers, dirAfterVerb || dirStandalone, dirSecond);
       return ' ';
     }
   );
