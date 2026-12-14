@@ -1210,9 +1210,97 @@ function pushFindStaffCol(headerRow, subscriber, values) {
   return -1;
 }
 
-function pushSplitDriverClause(cellText) {
+function pushBuildDayRoleContext(headerRow, row, fontLineRow) {
+  var guidesCol = 41; // Column AP default
+  var minibusCol = -1;
+  var maxScan = Math.min(68, (headerRow || []).length);
+  for (var c = 20; c < maxScan; c++) {
+    var h = pushNormalizeHeader(headerRow[c]).toLowerCase();
+    if (h.indexOf("guides on duty") !== -1) guidesCol = c;
+    if (
+      h.indexOf("minibus driver") !== -1 ||
+      h.indexOf("drivers on duty") !== -1 ||
+      h.indexOf("driver on duty") !== -1
+    ) {
+      minibusCol = c;
+    }
+  }
+
+  function cleanTokens(raw) {
+    return String(raw || "")
+      .replace(/\([^)]*\)/g, " ")
+      .split(/[^A-Za-zÆØÅæøå]+/)
+      .map(function(t) { return t.trim().toLowerCase(); })
+      .filter(function(t) { return t.length >= 2; });
+  }
+
+  // Build simple initials -> first name list from staff headers (cols 68..105)
+  var staffFirstNames = [];
+  var initialsToNames = {};
+  var maxStaff = Math.min(106, (headerRow || []).length);
+  for (var sc = 68; sc < maxStaff; sc++) {
+    var rawH = pushNormalizeHeader(headerRow[sc]);
+    if (!rawH) continue;
+    var cleanName = rawH
+      .replace(/\([^)]*\)/g, " ")
+      .replace(/\b\d+\s*%/g, " ")
+      .replace(/\b(?:rc|guiding|driver|drivers|guide|guides)\b/gi, " ")
+      .trim();
+    var firstWord = (cleanName.split(/[^A-Za-zÆØÅæøå]+/)[0] || "").toLowerCase();
+    if (firstWord.length >= 3) {
+      staffFirstNames.push(firstWord);
+      var key2 = firstWord.slice(0, 2);
+      if (!initialsToNames[key2]) initialsToNames[key2] = [];
+      if (initialsToNames[key2].indexOf(firstWord) === -1) initialsToNames[key2].push(firstWord);
+    }
+    var pm = /\(([A-Za-zÆØÅæøå]{2,3})\)/.exec(rawH);
+    if (pm && pm[1] && firstWord.length >= 3) {
+      var pKey = pm[1].toLowerCase();
+      if (!initialsToNames[pKey]) initialsToNames[pKey] = [];
+      if (initialsToNames[pKey].indexOf(firstWord) === -1) initialsToNames[pKey].push(firstWord);
+    }
+  }
+
+  var guidesOnDuty = {};
+  var gTokens = cleanTokens(row && row[guidesCol]);
+  for (var gi = 0; gi < gTokens.length; gi++) {
+    var gt = gTokens[gi];
+    guidesOnDuty[gt] = true;
+    var mappedG = initialsToNames[gt];
+    if (mappedG && mappedG.length === 1) {
+      guidesOnDuty[mappedG[0]] = true;
+    }
+  }
+
+  var minibusDrivers = {};
+  var minibusStrike =
+    minibusCol !== -1 &&
+    String((fontLineRow && fontLineRow[minibusCol]) || "").toLowerCase().indexOf("line-through") !== -1;
+  var mTokens = (minibusCol !== -1 && !minibusStrike) ? cleanTokens(row && row[minibusCol]) : [];
+  for (var mi = 0; mi < mTokens.length; mi++) {
+    var mt = mTokens[mi];
+    if (!guidesOnDuty[mt]) minibusDrivers[mt] = true;
+    var mappedM = initialsToNames[mt] || [];
+    for (var mm = 0; mm < mappedM.length; mm++) {
+      if (!guidesOnDuty[mappedM[mm]]) minibusDrivers[mappedM[mm]] = true;
+    }
+    if (mt.length === 2) {
+      for (var sf = 0; sf < staffFirstNames.length; sf++) {
+        if (staffFirstNames[sf].indexOf(mt) === 0 && !guidesOnDuty[staffFirstNames[sf]]) {
+          minibusDrivers[staffFirstNames[sf]] = true;
+        }
+      }
+    }
+  }
+
+  return { guidesOnDuty: guidesOnDuty, minibusDrivers: minibusDrivers };
+}
+
+function pushSplitDriverClause(cellText, roleContext) {
   var driverChunks = [];
   var driverDirSets = {};
+  var guidesOnDuty = (roleContext && roleContext.guidesOnDuty) || {};
+  var minibusDrivers = (roleContext && roleContext.minibusDrivers) || {};
   var nonDriverAnyCase = {
     minibus: true, caravelle: true, caravelles: true, carvelle: true, carvelles: true,
     taxi: true, taxis: true, maxitaxi: true, maxi: true, bus: true, van: true, car: true, cars: true,
@@ -1223,7 +1311,9 @@ function pushSplitDriverClause(cellText) {
     ski: true, skis: true, bike: true, bikes: true, snowshoe: true, snowshoes: true,
     gear: true, equipment: true, bag: true, bags: true, sled: true,
     guest: true, guests: true, everyone: true, everybody: true, people: true, group: true,
-    trailer: true, trailers: true, roofbox: true, skibox: true, customers: true, customer: true, clients: true, client: true
+    trailer: true, trailers: true, roofbox: true, skibox: true, customers: true, customer: true, clients: true, client: true,
+    open: true, closed: true, extra: true, "private": true, "new": true, vip: true, plus: true,
+    small: true, large: true, joins: true, more: true, than: true, "if": true
   };
   var nonDriverLowerOnly = {
     go: true, be: true, is: true, "in": true, on: true, or: true, by: true, of: true,
@@ -1279,7 +1369,7 @@ function pushSplitDriverClause(cellText) {
     }
   );
   // Step 2: Standard driver clauses ("Mh drives", "To drives up", "Mh down")
-  var guideText = afterRidesWith.replace(
+  var afterStandardDrivers = afterRidesWith.replace(
     /([A-Za-zÆØÅæøå]{2,}(?:\s*\/\s*[A-Za-zÆØÅæøå]{2,})*)\s+(?:\b(?:drives?|drivers?|driving)\b(?:\s+\b(?:her|him|them|us|everyone|everybody|all|guests?|pax|group|people|gear|skis|snowshoes|bikes|equipment|bags?)\b)?(?:\s+\b(up|down)\b)?|\b(up|down)\b)(?:\s*(?:&|\/|\+|and)\s*\b(up|down)\b)?/gi,
     function(fullMatch, groupRaw, dirAfterVerb, dirStandalone, dirSecond) {
       var parts = extractDriverParts(groupRaw);
@@ -1288,15 +1378,53 @@ function pushSplitDriverClause(cellText) {
       return " ";
     }
   );
-  // If no clear guide remains in guideText (e.g. "Kt/Mh drives") and 2+ people
+  // Step 3: Dedicated minibus driver pattern ("Ls Magne minibus", "Kt+To 16 open Magne minibus")
+  var guideText = afterStandardDrivers.replace(
+    /([A-Za-zÆØÅæøå]{2,}(?:\s*\/\s*[A-Za-zÆØÅæøå]{2,})*)\s+\bminibus\b/gi,
+    function(fullMatch, groupRaw, matchOffset, fullStr) {
+      var parts = extractDriverParts(groupRaw);
+      if (parts.length === 0) return fullMatch;
+      var withoutMatch =
+        fullStr.slice(0, matchOffset) + " " + fullStr.slice(matchOffset + fullMatch.length);
+      var otherPeople = extractDriverParts(withoutMatch).length > 0;
+      var allEligible = parts.every(function(p) {
+        var low = p.toLowerCase();
+        if (minibusDrivers[low] && !guidesOnDuty[low]) return true;
+        return otherPeople && !guidesOnDuty[low];
+      });
+      if (!allEligible) return fullMatch;
+      recordDriverParts(parts, "", "");
+      return " ";
+    }
+  );
+
+  // Step 4: Move people listed only in today's Minibus drivers column from guideText -> driverText
+  // when at least one other guide remains.
+  var remainingGuideTokens = extractDriverParts(guideText);
+  if (remainingGuideTokens.length >= 2) {
+    var movedMinibus = [];
+    var keptGuides = [];
+    for (var rgi = 0; rgi < remainingGuideTokens.length; rgi++) {
+      var tok = remainingGuideTokens[rgi];
+      var tokLow = tok.toLowerCase();
+      if (minibusDrivers[tokLow] && !guidesOnDuty[tokLow]) {
+        movedMinibus.push(tok);
+      } else {
+        keptGuides.push(tok);
+      }
+    }
+    if (movedMinibus.length > 0 && keptGuides.length >= 1) {
+      recordDriverParts(movedMinibus, "", "");
+      for (var mi2 = 0; mi2 < movedMinibus.length; mi2++) {
+        var esc = movedMinibus[mi2].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        guideText = guideText.replace(new RegExp("\\b" + esc + "\\b", "gi"), " ");
+      }
+      remainingGuideTokens = keptGuides;
+    }
+  }
+
+  // Step 5: If no clear guide remains in guideText (e.g. "Kt/Mh drives") and 2+ people
   // were captured as drivers, the first person is always the guide.
-  var remainingGuideTokens = guideText.split(/[^A-Za-zÆØÅæøå]+/).filter(function(t) {
-    if (t.length < 2) return false;
-    var low = t.toLowerCase();
-    if (nonDriverAnyCase[low]) return false;
-    if (t === low && nonDriverLowerOnly[low]) return false;
-    return true;
-  });
   var allDriverNames = [];
   for (var ci = 0; ci < driverChunks.length; ci++) {
     driverChunks[ci].split("/").forEach(function(n) {
@@ -1328,6 +1456,7 @@ function pushSplitDriverClause(cellText) {
 
 function pushBuildNotificationForGuide(headerRow, row, fontLineRow, subscriber, dayLabel, syncedClock, values) {
   var initials = String(subscriber.initials || "").trim();
+  var dayRoleContext = pushBuildDayRoleContext(headerRow, row, fontLineRow);
   var tours = [];
 
   for (var c = 22; c < Math.min(66, headerRow.length); c++) {
@@ -1349,7 +1478,7 @@ function pushBuildNotificationForGuide(headerRow, row, fontLineRow, subscriber, 
     var fl = String((fontLineRow && fontLineRow[c]) || "").toLowerCase();
     if (fl.indexOf("line-through") !== -1) continue;
 
-    var split = pushSplitDriverClause(cellText);
+    var split = pushSplitDriverClause(cellText, dayRoleContext);
     var isGuideMatch = pushCellContainsInitials(split.guideText, initials);
     var isDriverMatch =
       split.driverText.length > 0 && pushCellContainsInitials(split.driverText, initials);
@@ -2020,6 +2149,7 @@ function pushDefaultDurationMinutes(headerTitle, cellText) {
 }
 
 function pushExtractGuideToursForRow(headerRow, row, fontLineRow, noteRow, initials) {
+  var dayRoleContext = pushBuildDayRoleContext(headerRow, row, fontLineRow);
   var tours = [];
 
   for (var c = 22; c < Math.min(66, headerRow.length); c++) {
@@ -2041,7 +2171,7 @@ function pushExtractGuideToursForRow(headerRow, row, fontLineRow, noteRow, initi
     var fl = String((fontLineRow && fontLineRow[c]) || "").toLowerCase();
     if (fl.indexOf("line-through") !== -1) continue;
 
-    var split = pushSplitDriverClause(cellText);
+    var split = pushSplitDriverClause(cellText, dayRoleContext);
     var isGuideMatch = pushCellContainsInitials(split.guideText, initials);
     var isDriverMatch =
       split.driverText.length > 0 && pushCellContainsInitials(split.driverText, initials);
@@ -2954,6 +3084,7 @@ function v2ExtractRichGuideDayState(values, notes, backgrounds, fontLines, comme
   var noteRow = (notes && notes[rowIdx]) || [];
   var bgRow = (backgrounds && backgrounds[rowIdx]) || [];
   var fontLineRow = (fontLines && fontLines[rowIdx]) || [];
+  var dayRoleContext = pushBuildDayRoleContext(headerRow, row, fontLineRow);
 
   var tours = [];
   for (var c = 22; c < Math.min(66, headerRow.length); c++) {
@@ -2972,7 +3103,7 @@ function v2ExtractRichGuideDayState(values, notes, backgrounds, fontLines, comme
       lowerCell.indexOf("canceled") !== -1 ||
       lowerCell.indexOf("cancelled") !== -1;
 
-    var split = pushSplitDriverClause(cellText);
+    var split = pushSplitDriverClause(cellText, dayRoleContext);
     var isGuideMatch = pushCellContainsInitials(split.guideText, initials);
     var isDriverMatch =
       split.driverText.length > 0 && pushCellContainsInitials(split.driverText, initials);

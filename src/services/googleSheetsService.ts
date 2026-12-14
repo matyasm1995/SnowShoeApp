@@ -1494,7 +1494,7 @@ const NON_GUIDE_TOKENS = new Set([
   'open', 'closed', 'yes', 'tbd', 'new', 'extra', 'group', 'private', 'vip',
   'one', 'two', 'three', 'four', 'five', 'six',
   'hrs', 'hr', 'min', 'day', 'etc',
-  'and', 'for', 'the', 'but', 'not', 'per', 'via', 'from', 'with', 'or', 'of',
+  'and', 'for', 'the', 'but', 'not', 'per', 'via', 'from', 'with', 'or', 'of', 'if',
   'her', 'him', 'his', 'she', 'you', 'our', 'its', 'them', 'they', 'who', 'how', 'why',
   'all', 'any', 'out', 'off', 'now', 'too', 'yet', 'far', 'few', 'own', 'way', 'end',
   'are', 'was', 'has', 'had', 'did', 'can', 'get', 'got', 'let', 'put', 'set', 'run', 'see', 'use', 'try',
@@ -1609,25 +1609,118 @@ export interface ParsedTourCellRoles {
   driverLabel: string | null;
 }
 
+export interface TourRoleContext {
+  guidesOnDutyTokens?: Set<string>;
+  minibusDriverTokens?: Set<string>;
+}
+
+const MINIBUS_NON_PERSON_WORDS = new Set([
+  'plus', 'small', 'large', 'tromsø', 'tromso', 'arctic', 'blue', 'white', 'black',
+  'red', 'green', 'yellow', 'grey', 'gray', 'silver', 'full', 'half', 'empty',
+  'double', 'single', 'second', 'first', 'morning', 'afternoon', 'evening', 'night',
+  'today', 'tomorrow', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday',
+  'saturday', 'sunday', 'max', 'seats', 'seat', 'departure', 'return', 'transfer',
+  'shuttle', 'sprinter', 'trailer', 'trailers', 'roofbox', 'skibox', 'customers',
+  'customer', 'clients', 'client', 'joins', 'more', 'than', 'only',
+]);
+
+function extractCleanDutyTokens(rawCell: string): string[] {
+  if (!rawCell) return [];
+  const withoutParens = rawCell.replace(/\([^)]*\)/g, ' ');
+  return withoutParens
+    .split(/[^A-Za-zÆØÅæøå]+/)
+    .map((t) => t.trim().toLowerCase())
+    .filter((t) => t.length >= 2 && !NON_GUIDE_TOKENS.has(t) && !LOWERCASE_ONLY_STOPWORDS.has(t));
+}
+
+function buildDayTourRoleContext(
+  matrix: string[][],
+  targetRowIdx: number,
+  fontLineRow: string[],
+  staffFirstNamesLower: Set<string>
+): TourRoleContext {
+  const headerRow = matrix[1] || [];
+  const row = matrix[targetRowIdx] || [];
+  const guidesOnDutyColIdx = findGuidesOnDutyColIndex(headerRow);
+  const minibusDriversColIdx = findMinibusDriversColIndex(headerRow);
+
+  const guidesRaw = (row[guidesOnDutyColIdx] || '').toString().trim();
+  const minibusStrike =
+    minibusDriversColIdx !== -1 &&
+    (fontLineRow[minibusDriversColIdx] || '').toString().toLowerCase().includes('line-through');
+  const minibusRaw =
+    minibusDriversColIdx !== -1 && !minibusStrike
+      ? (row[minibusDriversColIdx] || '').toString().trim()
+      : '';
+
+  const staffInitialsMap = buildStaffInitialsMap(matrix);
+  const guidesOnDutyTokens = new Set<string>();
+
+  for (const tok of extractCleanDutyTokens(guidesRaw)) {
+    guidesOnDutyTokens.add(tok);
+    const mapped = staffInitialsMap[tok];
+    if (mapped && !mapped.includes('/')) {
+      for (const word of mapped.split(/[^A-Za-zÆØÅæøå]+/)) {
+        const w = word.toLowerCase();
+        if (w.length >= 3) guidesOnDutyTokens.add(w);
+      }
+    }
+  }
+
+  const minibusDriverTokens = new Set<string>();
+  for (const tok of extractCleanDutyTokens(minibusRaw)) {
+    if (!guidesOnDutyTokens.has(tok)) {
+      minibusDriverTokens.add(tok);
+    }
+    const mapped = staffInitialsMap[tok];
+    if (mapped) {
+      for (const word of mapped.split(/[^A-Za-zÆØÅæøå]+/)) {
+        const w = word.toLowerCase();
+        if (w.length >= 3 && !guidesOnDutyTokens.has(w)) {
+          minibusDriverTokens.add(w);
+        }
+      }
+    }
+    if (tok.length === 2) {
+      for (const firstName of staffFirstNamesLower) {
+        if (firstName.startsWith(tok) && !guidesOnDutyTokens.has(firstName)) {
+          minibusDriverTokens.add(firstName);
+        }
+      }
+    }
+  }
+
+  return { guidesOnDutyTokens, minibusDriverTokens };
+}
+
 const RIDES_WITH_DRIVER_REGEX =
   /([A-Za-zÆØÅæøå]{2,}(?:\s*\/\s*[A-Za-zÆØÅæøå]{2,})*)\s+\b(?:drives?|drivers?|driving)\b(?:\s+\b(up|down)\b)?\s+\bwith\b\s+([A-Za-zÆØÅæøå]{2,}(?:\s*\/\s*[A-Za-zÆØÅæøå]{2,})*)(?:\s+\b(up|down)\b)?(?:\s*(?:&|\/|\+|and)\s*\b(up|down)\b)?/gi;
 
 const DRIVER_CLAUSE_REGEX =
   /([A-Za-zÆØÅæøå]{2,}(?:\s*\/\s*[A-Za-zÆØÅæøå]{2,})*)\s+(?:\b(?:drives?|drivers?|driving)\b(?:\s+\b(?:her|him|them|us|everyone|everybody|all|guests?|pax|group|people|gear|skis|snowshoes|bikes|equipment|bags?)\b)?(?:\s+\b(up|down)\b)?|\b(up|down)\b)(?:\s*(?:&|\/|\+|and)\s*\b(up|down)\b)?/gi;
 
+const MINIBUS_DRIVER_REGEX =
+  /([A-Za-zÆØÅæøå]{2,}(?:\s*\/\s*[A-Za-zÆØÅæøå]{2,})*)\s+\bminibus\b/gi;
+
 /**
  * Splits cells like "Le, He drives", "Kt + Mh drives", "Kt Mh drives", "Ls He/Mh drive",
- * "Kt drives with Heli", "kt To drives up, Mh down", "kt to up, mh down", or "mh up, taxi down"
- * into separate guide and driver groups while ignoring non-person phrases like "minibus driver" or "taxi down".
+ * "Kt drives with Heli", "Ls Magne minibus", "kt To drives up, Mh down", "kt to up, mh down",
+ * or "mh up, taxi down" into separate guide and driver groups while ignoring non-person phrases.
  */
 export function parseTourCellRoles(
   cellText: string,
-  staffFirstNamesLower: Set<string> = new Set()
+  staffFirstNamesLower: Set<string> = new Set(),
+  roleContext?: TourRoleContext
 ): ParsedTourCellRoles {
   const driverTextChunks: string[] = [];
   const driverLabelChunks: string[] = [];
   const drivers: string[] = [];
   const seenDrivers = new Set<string>();
+
+  const guidesOnDutyTokens = roleContext?.guidesOnDutyTokens ?? new Set<string>();
+  const minibusDriverTokens = roleContext?.minibusDriverTokens ?? new Set<string>();
+  const knownNamesLower = new Set<string>(staffFirstNamesLower);
+  for (const t of minibusDriverTokens) knownNamesLower.add(t);
 
   const recordDrivers = (
     candidateDrivers: string[],
@@ -1667,7 +1760,7 @@ export function parseTourCellRoles(
     ) => {
       const candidateDrivers = extractDriverCandidatesFromGroup(
         driverRaw || '',
-        staffFirstNamesLower
+        knownNamesLower
       );
       if (candidateDrivers.length === 0) {
         return fullMatch;
@@ -1682,7 +1775,7 @@ export function parseTourCellRoles(
   );
 
   // Step 2: Standard driver clauses ("Mh drives", "To drives up", "Mh down")
-  const guideText = afterRidesWith.replace(
+  const afterStandardDrivers = afterRidesWith.replace(
     DRIVER_CLAUSE_REGEX,
     (
       fullMatch,
@@ -1693,7 +1786,7 @@ export function parseTourCellRoles(
     ) => {
       const candidateDrivers = extractDriverCandidatesFromGroup(
         groupRaw,
-        staffFirstNamesLower
+        knownNamesLower
       );
       if (candidateDrivers.length === 0) {
         // Not a person (e.g. "minibus driver", "taxi down", "pick up") — keep original text
@@ -1705,12 +1798,84 @@ export function parseTourCellRoles(
     }
   );
 
+  // Step 3: Dedicated minibus driver pattern ("Ls Magne minibus", "Kt+To 16 open Magne minibus")
+  // Only classifies <Name> before "minibus" as driver when <Name> is in today's Minibus drivers
+  // column OR is not in Guides on duty while another guide is present in the cell.
+  const guideText = afterStandardDrivers.replace(
+    MINIBUS_DRIVER_REGEX,
+    (fullMatch, groupRaw: string, matchOffset: number, fullStr: string) => {
+      const rawTokens = groupRaw.split(/[^A-Za-zÆØÅæøå]+/).filter((t) => t.length > 0);
+      const candidates: string[] = [];
+      for (const token of rawTokens) {
+        const lower = token.toLowerCase();
+        if (NON_GUIDE_TOKENS.has(lower) || MINIBUS_NON_PERSON_WORDS.has(lower)) continue;
+        if (token === lower && DIRECTION_NON_DRIVER_WORDS.has(lower)) continue;
+        const isKnown =
+          (token.length >= 2 && token.length <= 3) ||
+          knownNamesLower.has(lower) ||
+          (token.length >= 3 && token[0] !== token[0]!.toLowerCase());
+        if (isKnown) {
+          candidates.push(token);
+        }
+      }
+      if (candidates.length === 0) return fullMatch;
+
+      const textWithoutMatch =
+        fullStr.slice(0, matchOffset) + ' ' + fullStr.slice(matchOffset + fullMatch.length);
+      const otherGuidesPresent =
+        extractAssignedGuidesFromCell(textWithoutMatch, knownNamesLower).length > 0;
+
+      const allEligibleDrivers = candidates.every((c) => {
+        const lower = c.toLowerCase();
+        if (minibusDriverTokens.has(lower) && !guidesOnDutyTokens.has(lower)) {
+          return true;
+        }
+        return otherGuidesPresent && !guidesOnDutyTokens.has(lower);
+      });
+
+      if (!allEligibleDrivers) {
+        return fullMatch;
+      }
+
+      recordDrivers(candidates);
+      return ' ';
+    }
+  );
+
   let finalGuideText = guideText;
   let finalDrivers = drivers;
   let finalDriverLabelChunks = driverLabelChunks;
-  let guides = extractAssignedGuidesFromCell(finalGuideText, staffFirstNamesLower);
+  let guides = extractAssignedGuidesFromCell(finalGuideText, knownNamesLower);
 
-  // If no clear guide was left outside the driver clause (e.g. "Kt/Mh drives")
+  // Step 4: If someone in today's Minibus drivers column (and not in Guides on duty)
+  // appears alongside at least one guide (e.g. "Ls, Magne" or "Ls + Ma"), treat them as Driver.
+  if (guides.length >= 2 && minibusDriverTokens.size > 0) {
+    const movedToDriver: string[] = [];
+    const remainingGuides: string[] = [];
+    for (const g of guides) {
+      const lower = g.toLowerCase();
+      if (minibusDriverTokens.has(lower) && !guidesOnDutyTokens.has(lower)) {
+        movedToDriver.push(g);
+      } else {
+        remainingGuides.push(g);
+      }
+    }
+    if (movedToDriver.length > 0 && remainingGuides.length >= 1) {
+      guides = remainingGuides;
+      for (const d of movedToDriver) {
+        const lower = d.toLowerCase();
+        if (!seenDrivers.has(lower)) {
+          seenDrivers.add(lower);
+          finalDrivers = [...finalDrivers, d];
+          finalDriverLabelChunks = [...finalDriverLabelChunks, d];
+        }
+        const escaped = d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        finalGuideText = finalGuideText.replace(new RegExp(`\\b${escaped}\\b`, 'gi'), ' ');
+      }
+    }
+  }
+
+  // Step 5: If no clear guide was left outside the driver clause (e.g. "Kt/Mh drives")
   // and 2+ people are listed, the first name is always the guide.
   if (guides.length === 0 && finalDrivers.length >= 2) {
     const promotedGuide = finalDrivers[0]!;
@@ -1718,7 +1883,7 @@ export function parseTourCellRoles(
     finalGuideText = `${promotedGuide} ${finalGuideText}`.trim();
     finalDrivers = finalDrivers.slice(1);
     const promotedLower = promotedGuide.toLowerCase();
-    finalDriverLabelChunks = driverLabelChunks
+    finalDriverLabelChunks = finalDriverLabelChunks
       .map((chunk) => {
         const dirMatch = /(\s*\((?:up|down)\))$/i.exec(chunk);
         const dirSuffix = dirMatch ? dirMatch[1] : '';
@@ -1764,6 +1929,12 @@ export function parseGuideAssignments(
   const assignments: GuideAssignment[] = [];
   const sheetRowNumber = targetRowIdx + 1;
   const staffFirstNamesLower = extractStaffFirstNamesLower(headerRow);
+  const roleContext = buildDayTourRoleContext(
+    matrix,
+    targetRowIdx,
+    fontLineRow,
+    staffFirstNamesLower
+  );
 
   for (let c = 2; c < row.length; c++) {
     const headerTitle = normalizeHeader(headerRow[c]);
@@ -1780,7 +1951,7 @@ export function parseGuideAssignments(
       continue;
     }
 
-    const parsedRoles = parseTourCellRoles(cellText, staffFirstNamesLower);
+    const parsedRoles = parseTourCellRoles(cellText, staffFirstNamesLower, roleContext);
     const isGuideMatch = cellContainsGuideInitials(parsedRoles.guideText, guideCode);
     const isDriverMatch =
       parsedRoles.driverText.length > 0 &&
@@ -1970,6 +2141,12 @@ export function parseCompanyDayOperations(
 
   const sheetRowNumber = targetRowIdx + 1;
   const staffFirstNamesLower = extractStaffFirstNamesLower(headerRow);
+  const roleContext = buildDayTourRoleContext(
+    matrix,
+    targetRowIdx,
+    fontLineRow,
+    staffFirstNamesLower
+  );
 
   const rentalColIdx = findRentalCenterColIndex(headerRow);
   const guidesOnDutyColIdx = findGuidesOnDutyColIndex(headerRow);
@@ -2151,7 +2328,7 @@ export function parseCompanyDayOperations(
       tourCategory,
     });
 
-    const parsedRoles = parseTourCellRoles(cellText, staffFirstNamesLower);
+    const parsedRoles = parseTourCellRoles(cellText, staffFirstNamesLower, roleContext);
     const assignedGuides = parsedRoles.guides;
     const isGuideMine = cellContainsGuideInitials(parsedRoles.guideText, myInitials);
     const isDriverMine =
