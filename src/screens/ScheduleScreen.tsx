@@ -33,12 +33,14 @@ import {
   Palmtree,
   RefreshCw,
   Ship,
+  Sparkles,
   Users,
   Wind,
   X,
 } from 'lucide-react-native';
 
 import { MorningBriefingCard } from '../components/MorningBriefingCard';
+import { ReleaseNotesModal } from '../components/ReleaseNotesModal';
 import { ScheduleCalendarModal } from '../components/ScheduleCalendarModal';
 import { TripReportModal } from '../components/TripReportModal';
 import { WeatherAlertModal } from '../components/WeatherAlertModal';
@@ -46,6 +48,11 @@ import { WeatherIcon } from '../components/WeatherIcon';
 import { CONFIG } from '../config';
 import { useActiveTour } from '../context/ActiveTourContext';
 import { useTracking } from '../context/TrackingContext';
+import {
+  hasUnreadReleaseNote,
+  LATEST_RELEASE_NOTE,
+  markLatestReleaseNoteSeen,
+} from '../data/releaseNotes';
 import {
   applyPendingUpdate,
   subscribeUpdateReady,
@@ -159,11 +166,36 @@ export function ScheduleScreen() {
 
   const { trackingActive } = useTracking();
   const [updateReady, setUpdateReady] = useState(false);
+  const [unreadReleaseNote, setUnreadReleaseNote] = useState(false);
+  const [showReleaseNotes, setShowReleaseNotes] = useState(false);
   const [webPushStatus, setWebPushStatus] = useState<WebPushStatus>('unsupported');
   const [webPushBusy, setWebPushBusy] = useState(false);
   const [webPushDismissed, setWebPushDismissed] = useState(false);
 
   useEffect(() => subscribeUpdateReady(setUpdateReady), []);
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      void hasUnreadReleaseNote().then((unread) => {
+        if (active) setUnreadReleaseNote(unread);
+      });
+      return () => {
+        active = false;
+      };
+    }, [])
+  );
+
+  const handleOpenReleaseNotes = useCallback(() => {
+    setShowReleaseNotes(true);
+    setUnreadReleaseNote(false);
+    void markLatestReleaseNoteSeen();
+  }, []);
+
+  const handleDismissReleaseNotes = useCallback(() => {
+    setUnreadReleaseNote(false);
+    void markLatestReleaseNoteSeen();
+  }, []);
 
   const handleEnableWebPushBanner = useCallback(async () => {
     if (Platform.OS !== 'web' || webPushBusy) return;
@@ -573,6 +605,32 @@ export function ScheduleScreen() {
           </Text>
           <Text style={styles.updateBannerAction}>Restart →</Text>
         </Pressable>
+      ) : null}
+
+      {/* 1b2. Opt-in Milestone Release Notes Banner */}
+      {unreadReleaseNote && LATEST_RELEASE_NOTE && !trackingActive && !updateReady ? (
+        <View style={styles.releaseBanner}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={handleOpenReleaseNotes}
+            style={({ pressed }) => [styles.releaseBannerMain, pressed && styles.pressed]}
+          >
+            <Sparkles color={colors.accent} size={16} />
+            <Text style={styles.releaseBannerText} numberOfLines={1}>
+              What&apos;s New · {LATEST_RELEASE_NOTE.bannerHeadline}
+            </Text>
+            <Text style={styles.releaseBannerAction}>Read →</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss What's New"
+            onPress={handleDismissReleaseNotes}
+            hitSlop={8}
+            style={({ pressed }) => [styles.webPushDismissBtn, pressed && styles.pressed]}
+          >
+            <X color={colors.textSecondary} size={16} />
+          </Pressable>
+        </View>
       ) : null}
 
       {/* 1c. Web / iPhone PWA Push Notification Banner */}
@@ -1808,6 +1866,11 @@ export function ScheduleScreen() {
         onSelectToday={resetToToday}
         onClose={() => setShowCalendarModal(false)}
       />
+
+      <ReleaseNotesModal
+        visible={showReleaseNotes}
+        onClose={() => setShowReleaseNotes(false)}
+      />
     </ScrollView>
   );
 }
@@ -1909,6 +1972,35 @@ const styles = StyleSheet.create({
   updateBannerAction: {
     color: colors.background,
     fontSize: 13,
+    fontWeight: '900',
+  },
+  releaseBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.accentDarkBg,
+    borderColor: colors.accent,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingLeft: 12,
+    paddingRight: 8,
+    paddingVertical: 9,
+    gap: 8,
+  },
+  releaseBannerMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  releaseBannerText: {
+    flex: 1,
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  releaseBannerAction: {
+    color: colors.accentSoft,
+    fontSize: 12,
     fontWeight: '900',
   },
   webPushBanner: {

@@ -16,6 +16,7 @@ import { BookOpen, Building2, Check, Clock, Compass } from 'lucide-react-native'
 
 import { GuideManualModal } from '../components/GuideManualModal';
 import { useActiveTour } from '../context/ActiveTourContext';
+import { markLatestReleaseNoteSeen } from '../data/releaseNotes';
 import type { ContractType } from '../services/googleSheetsService';
 import { colors, sharedStyles, touchTarget } from '../theme';
 
@@ -51,6 +52,12 @@ export function WelcomeSetupScreen() {
         }
       } catch {
         // Non-blocking: SOS and Tracking will re-check if needed
+      }
+
+      try {
+        await markLatestReleaseNoteSeen();
+      } catch {
+        // Non-blocking
       }
 
       await completeInitialSetup({

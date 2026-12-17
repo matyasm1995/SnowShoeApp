@@ -20,15 +20,21 @@ import {
   ChevronRight,
   Clock,
   Download,
+  Sparkles,
 } from 'lucide-react-native';
 
 import { BugReportModal } from '../components/BugReportModal';
 import { CompanyManualModal } from '../components/CompanyManualModal';
 import { GuideManualModal } from '../components/GuideManualModal';
+import { ReleaseNotesModal } from '../components/ReleaseNotesModal';
 import { RoadAlertSettingsCard } from '../components/RoadStatusCard';
 import { CONFIG } from '../config';
 import { useActiveTour } from '../context/ActiveTourContext';
 import { useTracking } from '../context/TrackingContext';
+import {
+  LATEST_RELEASE_NOTE,
+  markLatestReleaseNoteSeen,
+} from '../data/releaseNotes';
 import {
   applyPendingUpdate,
   checkForUpdateManually,
@@ -64,6 +70,7 @@ export function SettingsScreen() {
   const [saved, setSaved] = useState(false);
   const [showCompanyManual, setShowCompanyManual] = useState(false);
   const [showManual, setShowManual] = useState(false);
+  const [showReleaseNotes, setShowReleaseNotes] = useState(false);
   const [showBugReport, setShowBugReport] = useState(false);
   const [updateReady, setUpdateReady] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -514,6 +521,31 @@ export function SettingsScreen() {
         </Pressable>
       )}
 
+      {/* 6b. What's New / Recent Updates */}
+      {LATEST_RELEASE_NOTE ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            setShowReleaseNotes(true);
+            void markLatestReleaseNoteSeen();
+          }}
+          style={({ pressed }) => [
+            sharedStyles.card,
+            styles.manualBtn,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Sparkles color={colors.accent} size={20} />
+          <View style={styles.contractTextCol}>
+            <Text style={styles.previewTitle}>What&apos;s New</Text>
+            <Text style={styles.previewSub} numberOfLines={2}>
+              {LATEST_RELEASE_NOTE.dateLabel} · {LATEST_RELEASE_NOTE.bannerHeadline}
+            </Text>
+          </View>
+          <ChevronRight color={colors.textSecondary} size={20} />
+        </Pressable>
+      ) : null}
+
       {/* 7. Report a Bug / Feedback */}
       <Pressable
         accessibilityRole="button"
@@ -569,6 +601,11 @@ export function SettingsScreen() {
         onClose={() => setShowCompanyManual(false)}
       />
       <GuideManualModal visible={showManual} onClose={() => setShowManual(false)} />
+      <ReleaseNotesModal
+        visible={showReleaseNotes}
+        showHistory
+        onClose={() => setShowReleaseNotes(false)}
+      />
       <BugReportModal
         visible={showBugReport}
         guideName={fullName}
