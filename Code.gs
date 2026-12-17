@@ -1235,8 +1235,18 @@ function pushBuildDayRoleContext(headerRow, row, fontLineRow) {
   }
 
   // Build simple initials -> first name list from staff headers (cols 68..105)
+  var knownInitialsByName = {
+    magne: "ma",
+    marta: "mt",
+    mohamed: "mm",
+    mohammed: "mm"
+  };
   var staffFirstNames = [];
-  var initialsToNames = {};
+  var initialsToNames = {
+    ma: ["magne"],
+    mt: ["marta"],
+    mm: ["mohamed", "mohammed"]
+  };
   var maxStaff = Math.min(106, (headerRow || []).length);
   for (var sc = 68; sc < maxStaff; sc++) {
     var rawH = pushNormalizeHeader(headerRow[sc]);
@@ -1249,9 +1259,15 @@ function pushBuildDayRoleContext(headerRow, row, fontLineRow) {
     var firstWord = (cleanName.split(/[^A-Za-zÆØÅæøå]+/)[0] || "").toLowerCase();
     if (firstWord.length >= 3) {
       staffFirstNames.push(firstWord);
-      var key2 = firstWord.slice(0, 2);
-      if (!initialsToNames[key2]) initialsToNames[key2] = [];
-      if (initialsToNames[key2].indexOf(firstWord) === -1) initialsToNames[key2].push(firstWord);
+      var knownKey = knownInitialsByName[firstWord];
+      if (knownKey) {
+        if (!initialsToNames[knownKey]) initialsToNames[knownKey] = [];
+        if (initialsToNames[knownKey].indexOf(firstWord) === -1) initialsToNames[knownKey].push(firstWord);
+      } else {
+        var key2 = firstWord.slice(0, 2);
+        if (!initialsToNames[key2]) initialsToNames[key2] = [];
+        if (initialsToNames[key2].indexOf(firstWord) === -1) initialsToNames[key2].push(firstWord);
+      }
     }
     var pm = /\(([A-Za-zÆØÅæøå]{2,3})\)/.exec(rawH);
     if (pm && pm[1] && firstWord.length >= 3) {
@@ -1284,7 +1300,7 @@ function pushBuildDayRoleContext(headerRow, row, fontLineRow) {
     for (var mm = 0; mm < mappedM.length; mm++) {
       if (!guidesOnDuty[mappedM[mm]]) minibusDrivers[mappedM[mm]] = true;
     }
-    if (mt.length === 2) {
+    if (mappedM.length === 0 && mt.length === 2) {
       for (var sf = 0; sf < staffFirstNames.length; sf++) {
         if (staffFirstNames[sf].indexOf(mt) === 0 && !guidesOnDuty[staffFirstNames[sf]]) {
           minibusDrivers[staffFirstNames[sf]] = true;

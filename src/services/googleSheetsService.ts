@@ -1687,10 +1687,11 @@ function buildDayTourRoleContext(
         const w = word.toLowerCase();
         if (w.length >= 3 && !guidesOnDutyTokens.has(w)) {
           minibusDriverTokens.add(w);
+          if (w === 'mohamed') minibusDriverTokens.add('mohammed');
+          else if (w === 'mohammed') minibusDriverTokens.add('mohamed');
         }
       }
-    }
-    if (tok.length === 2) {
+    } else if (tok.length === 2) {
       for (const firstName of staffFirstNamesLower) {
         if (firstName.startsWith(tok) && !guidesOnDutyTokens.has(firstName)) {
           minibusDriverTokens.add(firstName);
@@ -2255,10 +2256,11 @@ export function parseCompanyDayOperations(
   const minibusDriversStrike =
     minibusDriversColIdx !== -1 &&
     (fontLineRow[minibusDriversColIdx] || '').toString().toLowerCase().includes('line-through');
-  const minibusDriversRaw =
+  const minibusDriversCell =
     minibusDriversColIdx !== -1 && !minibusDriversStrike
       ? (row[minibusDriversColIdx] || '').toString().trim()
       : '';
+  const minibusDriversRaw = /[A-Za-zÆØÅæøå]/.test(minibusDriversCell) ? minibusDriversCell : '';
 
   const tours: CompanyDayTour[] = [];
   const vehicleMap = new Map<string, string[]>();
@@ -2528,9 +2530,24 @@ export function parseCompanyDayOperations(
 }
 
 const STAFF_COL_IGNORED_TOKENS = new Set([
-  'rc', 'off', 'of', 'ok', 'no', 'yes', 'wfa', 'e', 'd', 'cl', 'up', 'wr', 'mm',
+  'rc', 'off', 'of', 'ok', 'no', 'yes', 'wfa', 'e', 'd', 'cl', 'up', 'wr',
   'hr', 'am', 'pm', 'sato', 'tbd', 'day', 'min', 'hrs', 'new', 'old', 'all',
 ]);
+
+// Explicit initials disambiguation for staff whose column headers don't carry (xx)
+// or whose first two letters would otherwise collide (e.g. Magne vs. Marta).
+const KNOWN_STAFF_INITIALS_BY_FIRST_NAME: Record<string, string> = {
+  magne: 'ma',
+  marta: 'mt',
+  mohamed: 'mm',
+  mohammed: 'mm',
+};
+
+const KNOWN_STAFF_FALLBACK_NAMES: Record<string, string> = {
+  ma: 'Magne',
+  mt: 'Marta',
+  mm: 'Mohammed',
+};
 
 function cleanStaffDisplayName(rawHeader: string): string {
   return rawHeader
@@ -2546,8 +2563,9 @@ function cleanStaffDisplayName(rawHeader: string): string {
  * Automatically maps 2–3 letter initials (lowercase key) -> staff display name
  * directly from the live Google Sheet staff columns (cols 68..105):
  *   1) Explicit parenthesized initials in the header: e.g. "Lili-Ann 60% (la)" -> la: "Lili-Ann"
- *   2) Most frequent 2-letter self-marked initials in that staff member's column: e.g. "mh" -> "Michal"
- *   3) First-2-letter fallback for remaining staff columns (combining collisions cleanly)
+ *   2) Explicit known-staff overrides (e.g. Magne -> ma, Marta -> mt, Mohamed/Mohammed -> mm)
+ *   3) Most frequent 2-letter self-marked initials in that staff member's column: e.g. "mh" -> "Michal"
+ *   4) First-2-letter fallback for remaining staff columns (combining collisions cleanly)
  */
 export function buildStaffInitialsMap(matrix: string[][]): Record<string, string> {
   const headerRow = matrix[1] || [];
@@ -2575,7 +2593,16 @@ export function buildStaffInitialsMap(matrix: string[][]): Record<string, string
       }
     }
 
-    // 2) Most frequent 2-letter self-marked initials inside that staff member's column
+    // 2) Known staff disambiguation (Magne -> ma, Marta -> mt, Mohamed/Mohammed -> mm)
+    if (!assignedCode) {
+      const firstWordLower = (displayName.split(/[\s-]+/)[0] || '').toLowerCase();
+      const known = KNOWN_STAFF_INITIALS_BY_FIRST_NAME[firstWordLower];
+      if (known) {
+        assignedCode = known;
+      }
+    }
+
+    // 3) Most frequent 2-letter self-marked initials inside that staff member's column
     if (!assignedCode) {
       const counts = new Map<string, number>();
       for (let r = 2; r < matrix.length; r++) {
@@ -2603,7 +2630,7 @@ export function buildStaffInitialsMap(matrix: string[][]): Record<string, string
         map[assignedCode] = displayName;
       }
     } else {
-      // 3) Queue first-2-letter fallback (e.g. Vi -> vi, Edvinas -> ed, Marta/Magne -> ma)
+      // 4) Queue first-2-letter fallback (e.g. Vi -> vi, Edvinas -> ed)
       const firstWord = displayName.split(/[\s-]+/)[0] || '';
       if (firstWord.length >= 2) {
         const key = firstWord.slice(0, 2).toLowerCase();
@@ -2619,6 +2646,12 @@ export function buildStaffInitialsMap(matrix: string[][]): Record<string, string
   for (const [key, names] of fallbackCandidates.entries()) {
     if (!map[key] && names.length > 0) {
       map[key] = names.join(' / ');
+    }
+  }
+
+  for (const [code, fallbackName] of Object.entries(KNOWN_STAFF_FALLBACK_NAMES)) {
+    if (!map[code]) {
+      map[code] = fallbackName;
     }
   }
 
@@ -2666,6 +2699,7 @@ export function resolveStaffInitialsList(
     const noteMatch = /\(([^)]+)\)/.exec(part);
     const note = noteMatch?.[1]?.trim() || null;
     const withoutNote = part.replace(/\([^)]*\)/g, ' ').replace(/\?/g, '').trim();
+    if (!/[A-Za-zÆØÅæøå]/.test(withoutNote)) continue;
 
     // If the chunk has multiple space/slash-separated initials (e.g. "he mh" or "he/mh"), expand each
     const tokens = withoutNote.split(/[\s/]+/).filter((t) => t.length > 0);
