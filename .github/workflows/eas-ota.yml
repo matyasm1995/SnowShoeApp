@@ -78,6 +78,9 @@ jobs:
           cache: 'pnpm'
 
       - name: Install dependencies
+        env:
+          pnpm_config_dangerously_allow_all_builds: 'true'
+          pnpm_config_node_linker: hoisted
         run: pnpm install --frozen-lockfile
 
       - name: TypeScript safety check
