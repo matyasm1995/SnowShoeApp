@@ -62,6 +62,10 @@ import {
   type AvalancheWarning,
   type WeatherAlertItem,
 } from '../services/alertsService';
+import {
+  formatGuestCountCompact,
+  formatGuestCountDetailed,
+} from '../services/googleSheetsService';
 import { summarizeForecastWindow } from '../services/weatherService';
 import { exportRouteGpx } from '../utils/gpxExport';
 import { colors, sharedStyles, touchTarget } from '../theme';
@@ -443,6 +447,18 @@ export function TourOverviewScreen() {
             </View>
           ) : null}
 
+          {activeAssignment?.guestBreakdown ? (
+            <View style={styles.infoChip}>
+              <Users color={colors.accent} size={15} />
+              <Text style={styles.infoChipText}>
+                {formatGuestCountCompact(
+                  activeAssignment.guestCount,
+                  activeAssignment.guestBreakdown
+                )}
+              </Text>
+            </View>
+          ) : null}
+
           {displayMeetingPoint ? (
             <View style={styles.infoChip}>
               <MapPin color={colors.ice} size={15} />
@@ -497,7 +513,10 @@ export function TourOverviewScreen() {
             </View>
             {activeAssignment.commentsList.map((c, idx) => (
               <Text key={idx} style={styles.noteText} numberOfLines={3}>
-                <Text style={{ fontWeight: '800' }}>{c.author}: </Text>
+                <Text style={{ fontWeight: '800' }}>
+                  {c.columnLabel ? `[${c.columnLabel}] ` : ''}
+                  {c.author}:{' '}
+                </Text>
                 {c.content}
               </Text>
             ))}
@@ -1053,6 +1072,18 @@ export function TourOverviewScreen() {
                 </View>
               ) : null}
 
+              {activeAssignment && activeAssignment.guestBreakdown ? (
+                <View style={styles.fullCommentCard}>
+                  <Text style={styles.fullCommentAuthor}>Guests Breakdown</Text>
+                  <Text style={styles.fullCommentText} selectable>
+                    {formatGuestCountDetailed(
+                      activeAssignment.guestCount,
+                      activeAssignment.guestBreakdown
+                    )}
+                  </Text>
+                </View>
+              ) : null}
+
               {activeAssignment?.cellNote ? (
                 <View style={styles.fullCommentCard}>
                   <Text style={styles.fullCommentAuthor}>Cell Note</Text>
@@ -1065,7 +1096,9 @@ export function TourOverviewScreen() {
               {activeAssignment && activeAssignment.commentsList.length > 0 ? (
                 activeAssignment.commentsList.map((c, idx) => (
                   <View key={idx} style={styles.fullCommentCard}>
-                    <Text style={styles.fullCommentAuthor}>Comment · {c.author}</Text>
+                    <Text style={styles.fullCommentAuthor}>
+                      Comment{c.columnLabel ? ` · ${c.columnLabel}` : ''} · {c.author}
+                    </Text>
                     <Text style={styles.fullCommentText} selectable>
                       {c.content}
                     </Text>

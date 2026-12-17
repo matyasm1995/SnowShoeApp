@@ -55,7 +55,14 @@ export interface ThreadedComment {
   author: string;
   content: string;
   cell?: string | null;
+  columnLabel?: string | null;
   replies: CommentPost[];
+}
+
+export interface ShipGuestBreakdown {
+  boatCount: number;
+  boatSource: 'on_board' | 'forecast';
+  shopCount: number;
 }
 
 export type GuideAssignmentRole = 'guide' | 'driver';
@@ -71,6 +78,7 @@ export interface GuideAssignment {
   activity: 'snowshoe' | 'ski' | 'fatbike' | 'hiking';
   tourCategory: TourCategory;
   guestCount: number;
+  guestBreakdown?: ShipGuestBreakdown | null;
   vehicle: string | null;
   vehicles: string[];
   meetingPoint: string | null;
@@ -122,6 +130,7 @@ export interface CompanyDayTour {
   sheetColumnHeader: string;
   tourCategory: TourCategory;
   guestCount: number;
+  guestBreakdown?: ShipGuestBreakdown | null;
   assignedGuides: string[];
   drivers: string[];
   driverLabel: string | null;
@@ -1908,6 +1917,77 @@ export function parseTourCellRoles(
   };
 }
 
+function resolveCommentColumnLabel(
+  col1Based: number | null,
+  tourCol0Based: number,
+  isShipBookingBlock: boolean,
+  headerRow: string[]
+): string | null {
+  if (col1Based === null || col1Based < 1) return null;
+  if (isShipBookingBlock) {
+    if (col1Based === tourCol0Based + 1) return 'Tour';
+    if (col1Based === tourCol0Based + 2) return 'Forecast (Boat)';
+    if (col1Based === tourCol0Based + 3) return 'On Board (Boat)';
+    if (col1Based === tourCol0Based + 4) return 'Shop';
+    const raw = normalizeHeader(headerRow[col1Based - 1]);
+    if (raw) {
+      if (raw.toLowerCase() === 'ship') return 'Ship';
+      return raw;
+    }
+    return null;
+  }
+  if (col1Based === tourCol0Based + 1) return 'Tour';
+  if (col1Based === tourCol0Based + 2) {
+    const raw = normalizeHeader(headerRow[col1Based - 1]);
+    return raw && raw.length <= 20 ? raw : 'Guests';
+  }
+  const raw = normalizeHeader(headerRow[col1Based - 1]);
+  return raw && raw.length <= 24 ? raw : null;
+}
+
+/**
+ * Formats guest count for compact tour cards / headers:
+ * e.g. "6 pax · 2 boat + 4 shop", "6 pax · 2 boat est. + 4 shop", "7 pax · 7 boat", or "Open".
+ */
+export function formatGuestCountCompact(
+  guestCount: number,
+  guestBreakdown?: ShipGuestBreakdown | null
+): string {
+  if (guestCount <= 0) return 'Open';
+  if (!guestBreakdown) return `${guestCount} pax`;
+
+  const { boatCount, boatSource, shopCount } = guestBreakdown;
+  const boatTag = boatSource === 'forecast' ? 'boat est.' : 'boat';
+  if (boatCount > 0 && shopCount > 0) {
+    return `${guestCount} pax · ${boatCount} ${boatTag} + ${shopCount} shop`;
+  }
+  if (boatCount > 0) {
+    return `${guestCount} pax · ${boatCount} ${boatTag}`;
+  }
+  if (shopCount > 0) {
+    return `${guestCount} pax · ${shopCount} shop`;
+  }
+  return `${guestCount} pax`;
+}
+
+/**
+ * Formats guest count for detailed logistics cards / modals:
+ * e.g. "6 pax (2 boat · On Board + 4 shop)" or "6 pax (2 boat · Forecast + 4 shop)".
+ */
+export function formatGuestCountDetailed(
+  guestCount: number,
+  guestBreakdown?: ShipGuestBreakdown | null
+): string | null {
+  if (guestCount <= 0 && !guestBreakdown) return null;
+  if (!guestBreakdown) {
+    return guestCount > 0 ? `${guestCount} pax` : null;
+  }
+  const { boatCount, boatSource, shopCount } = guestBreakdown;
+  if (guestCount <= 0) return '0 pax (0 boat, 0 shop)';
+  const sourceLabel = boatSource === 'on_board' ? 'On Board' : 'Forecast';
+  return `${guestCount} pax (${boatCount} boat · ${sourceLabel} + ${shopCount} shop)`;
+}
+
 export function parseGuideAssignments(
   matrix: string[][],
   notes: string[][],
@@ -1965,9 +2045,12 @@ export function parseGuideAssignments(
     const hNext2 = normalizeHeader(headerRow[c + 2]).toLowerCase();
     const hNext3 = normalizeHeader(headerRow[c + 3]).toLowerCase();
     const isShipBookingBlock =
-      hNext1 === 'forecast' && hNext2 === 'on board' && hNext3 === 'shop';
+      hNext1.replace(/\s+/g, '') === 'forecast' &&
+      hNext2 === 'on board' &&
+      hNext3 === 'shop';
 
     let guestCount = 0;
+    let guestBreakdown: ShipGuestBreakdown | null = null;
     let shipName: string | null = null;
     const commentCols1Based: number[] = [c + 1, c + 2];
     const noteCols0Based: number[] = [c, c + 1];
@@ -1976,7 +2059,13 @@ export function parseGuideAssignments(
       const forecast = parseIntOrZero(row[c + 1]);
       const onBoardVal = parseOptionalInt(row[c + 2]);
       const shop = parseIntOrZero(row[c + 3]);
-      guestCount = (onBoardVal !== null ? onBoardVal : forecast) + shop;
+      const boatCount = onBoardVal !== null ? onBoardVal : forecast;
+      guestCount = boatCount + shop;
+      guestBreakdown = {
+        boatCount,
+        boatSource: onBoardVal !== null ? 'on_board' : 'forecast',
+        shopCount: shop,
+      };
 
       commentCols1Based.push(c + 3, c + 4);
       noteCols0Based.push(c + 2, c + 3);
@@ -2015,12 +2104,21 @@ export function parseGuideAssignments(
       author: com.author || 'Office',
       content: com.comment,
       cell: com.cell,
+      columnLabel: resolveCommentColumnLabel(com.column, c, isShipBookingBlock, headerRow),
       replies: Array.isArray(com.replies) ? com.replies : [],
     }));
 
     const uniqueNoteCols = Array.from(new Set(noteCols0Based));
     const classicNotes = uniqueNoteCols
-      .map((idx) => (noteRow[idx] || '').toString().trim())
+      .map((idx) => {
+        const txt = (noteRow[idx] || '').toString().trim();
+        if (!txt) return '';
+        if (isShipBookingBlock) {
+          const lbl = resolveCommentColumnLabel(idx + 1, c, true, headerRow);
+          if (lbl && lbl !== 'Tour') return `${lbl}: ${txt}`;
+        }
+        return txt;
+      })
       .filter((n) => n.length > 0);
 
     const combinedClassicNote = Array.from(new Set(classicNotes)).join(' • ');
@@ -2084,6 +2182,7 @@ export function parseGuideAssignments(
       activity,
       tourCategory,
       guestCount,
+      guestBreakdown,
       vehicle,
       vehicles,
       meetingPoint,
@@ -2218,9 +2317,12 @@ export function parseCompanyDayOperations(
     const hNext2 = normalizeHeader(headerRow[c + 2]).toLowerCase();
     const hNext3 = normalizeHeader(headerRow[c + 3]).toLowerCase();
     const isShipBookingBlock =
-      hNext1 === 'forecast' && hNext2 === 'on board' && hNext3 === 'shop';
+      hNext1.replace(/\s+/g, '') === 'forecast' &&
+      hNext2 === 'on board' &&
+      hNext3 === 'shop';
 
     let guestCount = 0;
+    let guestBreakdown: ShipGuestBreakdown | null = null;
     let shipName: string | null = null;
     const commentCols1Based: number[] = [c + 1, c + 2];
     const noteCols0Based: number[] = [c, c + 1];
@@ -2229,7 +2331,13 @@ export function parseCompanyDayOperations(
       const forecast = parseIntOrZero(row[c + 1]);
       const onBoardVal = parseOptionalInt(row[c + 2]);
       const shop = parseIntOrZero(row[c + 3]);
-      guestCount = (onBoardVal !== null ? onBoardVal : forecast) + shop;
+      const boatCount = onBoardVal !== null ? onBoardVal : forecast;
+      guestCount = boatCount + shop;
+      guestBreakdown = {
+        boatCount,
+        boatSource: onBoardVal !== null ? 'on_board' : 'forecast',
+        shopCount: shop,
+      };
 
       commentCols1Based.push(c + 3, c + 4);
       noteCols0Based.push(c + 2, c + 3);
@@ -2275,12 +2383,21 @@ export function parseCompanyDayOperations(
       author: com.author || 'Office',
       content: com.comment,
       cell: com.cell,
+      columnLabel: resolveCommentColumnLabel(com.column, c, isShipBookingBlock, headerRow),
       replies: Array.isArray(com.replies) ? com.replies : [],
     }));
 
     const uniqueNoteCols = Array.from(new Set(noteCols0Based));
     const classicNotes = uniqueNoteCols
-      .map((idx) => (noteRow[idx] || '').toString().trim())
+      .map((idx) => {
+        const txt = (noteRow[idx] || '').toString().trim();
+        if (!txt) return '';
+        if (isShipBookingBlock) {
+          const lbl = resolveCommentColumnLabel(idx + 1, c, true, headerRow);
+          if (lbl && lbl !== 'Tour') return `${lbl}: ${txt}`;
+        }
+        return txt;
+      })
       .filter((n) => n.length > 0);
     const combinedClassicNote = Array.from(new Set(classicNotes)).join(' • ');
 
@@ -2365,6 +2482,7 @@ export function parseCompanyDayOperations(
       sheetColumnHeader: headerTitle,
       tourCategory,
       guestCount,
+      guestBreakdown,
       assignedGuides,
       drivers: parsedRoles.drivers,
       driverLabel: parsedRoles.driverLabel,

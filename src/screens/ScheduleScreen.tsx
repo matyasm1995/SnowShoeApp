@@ -70,6 +70,8 @@ import {
 import {
   buildStaffInitialsMap,
   calculateDutyStatus,
+  formatGuestCountCompact,
+  formatGuestCountDetailed,
   parseCompanyDayOperations,
   parseGuideAssignments,
   parseGuideDayNotes,
@@ -933,7 +935,7 @@ export function ScheduleScreen() {
                     <View style={styles.paxChip}>
                       <Users color={colors.accent} size={15} />
                       <Text style={styles.paxText}>
-                        {ct.guestCount > 0 ? `${ct.guestCount} pax` : 'Open'}
+                        {formatGuestCountCompact(ct.guestCount, ct.guestBreakdown)}
                       </Text>
                     </View>
                     {ct.commentsList.length > 0 || ct.cellNote ? (
@@ -1168,7 +1170,7 @@ export function ScheduleScreen() {
               <View style={styles.paxChip}>
                 <Users color={colors.accent} size={15} />
                 <Text style={styles.paxText}>
-                  {tour.guestCount > 0 ? `${tour.guestCount} pax` : 'Open'}
+                  {formatGuestCountCompact(tour.guestCount, tour.guestBreakdown)}
                 </Text>
               </View>
 
@@ -1630,10 +1632,24 @@ export function ScheduleScreen() {
 
                   {inspectedCompanyTour.assignedGuides.length > 0 ||
                   inspectedCompanyTour.drivers.length > 0 ||
+                  inspectedCompanyTour.guestCount > 0 ||
+                  inspectedCompanyTour.guestBreakdown ||
                   inspectedCompanyTour.vehicle ||
                   inspectedCompanyTour.meetingPoint ? (
                     <View style={styles.companyDetailCard}>
                       <Text style={styles.companyDetailLabel}>CREW & LOGISTICS</Text>
+                      {formatGuestCountDetailed(
+                        inspectedCompanyTour.guestCount,
+                        inspectedCompanyTour.guestBreakdown
+                      ) ? (
+                        <Text style={styles.companyDetailText}>
+                          Guests:{' '}
+                          {formatGuestCountDetailed(
+                            inspectedCompanyTour.guestCount,
+                            inspectedCompanyTour.guestBreakdown
+                          )}
+                        </Text>
+                      ) : null}
                       {inspectedCompanyTour.assignedGuides.length > 0 ? (
                         <Text style={styles.companyDetailText}>
                           Guide:{' '}
@@ -1674,7 +1690,10 @@ export function ScheduleScreen() {
 
                   {inspectedCompanyTour.commentsList.map((c, idx) => (
                     <View key={idx} style={styles.companyDetailCard}>
-                      <Text style={styles.companyDetailLabel}>COMMENT · {c.author}</Text>
+                      <Text style={styles.companyDetailLabel}>
+                        COMMENT
+                        {c.columnLabel ? ` · ${c.columnLabel.toUpperCase()}` : ''} · {c.author}
+                      </Text>
                       <Text style={styles.companyDetailText} selectable>
                         {c.content}
                       </Text>

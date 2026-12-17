@@ -38,6 +38,7 @@ import {
 import { CONFIG } from '../config';
 import { useActiveTour } from '../context/ActiveTourContext';
 import { getGuestMembers, useRoster } from '../hooks/useRoster';
+import { formatGuestCountCompact } from '../services/googleSheetsService';
 import { loadJson, saveJson } from '../services/persistence';
 import { colors, sharedStyles, touchTarget } from '../theme';
 import {
@@ -407,7 +408,12 @@ export function RosterScreen() {
             </Text>
             {activeAssignment ? (
               <Text style={styles.activeTourSub} numberOfLines={1}>
-                {activeAssignment.tourName} ({activeAssignment.guestCount} pax)
+                {activeAssignment.tourName} (
+                {formatGuestCountCompact(
+                  activeAssignment.guestCount,
+                  activeAssignment.guestBreakdown
+                )}
+                )
               </Text>
             ) : (
               <Text style={styles.activeTourSub}>No tour assigned</Text>
