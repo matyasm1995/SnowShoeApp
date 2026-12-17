@@ -24,6 +24,7 @@ import {
   Download,
   ExternalLink,
   FileSpreadsheet,
+  Info,
   Minus,
   Phone,
   Plus,
@@ -36,6 +37,7 @@ import {
   X,
 } from 'lucide-react-native';
 
+import { LefseAllergensModal } from '../components/LefseAllergensModal';
 import { CONFIG } from '../config';
 import { useActiveTour } from '../context/ActiveTourContext';
 import { getGuestMembers, useRoster } from '../hooks/useRoster';
@@ -181,6 +183,7 @@ export function RosterScreen() {
   });
 
   const [showImportModal, setShowImportModal] = useState(false);
+  const [showLefseModal, setShowLefseModal] = useState(false);
   const [pastedManifest, setPastedManifest] = useState('');
   const [parsedXlsxSheets, setParsedXlsxSheets] = useState<ManifestTourSheet[] | null>(null);
   const [importNotice, setImportNotice] = useState<string | null>(null);
@@ -828,6 +831,14 @@ export function RosterScreen() {
             ) : null}
           </View>
           <View style={styles.rosterHeaderRight}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setShowLefseModal(true)}
+              style={({ pressed }) => [styles.lefsePillBtn, pressed && styles.pressed]}
+            >
+              <Info color={colors.warning} size={13} />
+              <Text style={styles.lefsePillText}>Lefse</Text>
+            </Pressable>
             {roster.guests.length > 0 ? (
               <Pressable onPress={handleClearAll} style={styles.resetBtn}>
                 <RotateCcw color={colors.textSecondary} size={14} />
@@ -1522,6 +1533,11 @@ export function RosterScreen() {
           </View>
         </View>
       </Modal>
+
+      <LefseAllergensModal
+        visible={showLefseModal}
+        onClose={() => setShowLefseModal(false)}
+      />
     </KeyboardAvoidingView>
   );
 }
@@ -2017,6 +2033,18 @@ const styles = StyleSheet.create({
   },
   sharedToggleText: { color: colors.text, fontSize: 11, fontWeight: '800' },
   rosterHeaderRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  lefsePillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.warningDarkBg,
+    borderColor: colors.warning,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  lefsePillText: { color: colors.warning, fontSize: 11, fontWeight: '800' },
   guideFilterRow: { gap: 6, paddingVertical: 2 },
   guideFilterPill: {
     backgroundColor: colors.surface,

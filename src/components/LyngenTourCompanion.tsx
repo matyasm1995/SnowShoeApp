@@ -16,6 +16,7 @@ import {
   Compass,
   ExternalLink,
   HelpCircle,
+  Info,
   MapPin,
   Navigation,
   Phone,
@@ -25,6 +26,7 @@ import {
   Wind,
 } from 'lucide-react-native';
 
+import { LefseAllergensModal } from './LefseAllergensModal';
 import {
   BREIVIKEIDET_FERRY_POINT,
   buildGoogleMapsLegUrl,
@@ -105,6 +107,7 @@ export function LyngenTourCompanion({
   const [hydratedKey, setHydratedKey] = useState<string | null>(null);
   const [expandedStopId, setExpandedStopId] = useState<string | null>('breivikeidet-ferry');
   const [showFaq, setShowFaq] = useState(false);
+  const [showLefseModal, setShowLefseModal] = useState(false);
 
   // Live wind forecast at Breivikeidet Ferry Terminal around 09:00-11:00
   const ferryForecast = useDualForecast(BREIVIKEIDET_FERRY_POINT, null);
@@ -324,6 +327,17 @@ export function LyngenTourCompanion({
               </Text>
             </View>
           ) : null}
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setShowLefseModal(true)}
+            style={({ pressed }) => [styles.lefseShortcutBtn, pressed && styles.pressed]}
+          >
+            <Info color={colors.warning} size={15} />
+            <Text style={styles.lefseShortcutText}>
+              Lefse Ingredients & Allergens (Gluten · Cow&apos;s Milk · Soy)
+            </Text>
+          </Pressable>
 
           <Pressable
             accessibilityRole="button"
@@ -558,6 +572,11 @@ export function LyngenTourCompanion({
           </View>
         ) : null}
       </View>
+
+      <LefseAllergensModal
+        visible={showLefseModal}
+        onClose={() => setShowLefseModal(false)}
+      />
     </View>
   );
 }
@@ -664,6 +683,18 @@ const styles = StyleSheet.create({
     padding: 8,
   },
   allergyText: { color: colors.warning, fontSize: 12, fontWeight: '700', flex: 1 },
+  lefseShortcutBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    backgroundColor: colors.warningDarkBg,
+    borderColor: colors.warning,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+  },
+  lefseShortcutText: { color: '#FDE68A', fontSize: 12, fontWeight: '800', flex: 1 },
   callVollanBtn: {
     flexDirection: 'row',
     gap: 8,

@@ -279,4 +279,26 @@ export const FIELD_GUIDE: readonly FieldCard[] = [
       'Lyngsalpan Landscape Protection Area (961 km², est. 2004): drones are strictly prohibited to protect wildlife and Sámi summer reindeer pastures.',
     ],
   },
+  {
+    id: 'lefse',
+    title: 'Lefse & Allergens',
+    norwegianName: 'Lefser med ost',
+    photos: [
+      {
+        id: 'label',
+        caption: 'Ingredients Label',
+        credit: 'Lefsekjerringa AS · Tromsdalen',
+        image: require('../../assets/guide/lefse_label.jpg'),
+      },
+    ],
+    points: [
+      "MAJOR ALLERGENS: Gluten (wheat flour), Milk / Lactose (100% cow's milk — buttermilk, fløtemysost brown cheese, skimmed milk), and Soy (soy lecithin).",
+      "Cow's milk brunost: the brown cheese (fløtemysost) is made from cow's milk, whey & cream — NO goat's milk (guests often ask!).",
+      'No eggs, tree nuts, or peanuts are listed in the ingredients (advise guests with severe allergies about possible bakery cross-contamination).',
+      'Dietary summary: Vegetarian (yes) · Vegan / Dairy-free / Gluten-free / Soy-free (no).',
+      "Full ingredients (EN): Wheat flour, cultured buttermilk, fløtemysost brown cheese (cow's milk, whey, cream), margarine (rapeseed oil), coconut oil, salt, skimmed milk, soy lecithin, sugar, ammonium bicarbonate (hornsalt), cinnamon.",
+      'Original label (NO): HVETEMEL, KULTURMELK, FLØTEMYSOST (MELK, MYSE, FLØTE), margarin (rapsolje), kokosolje, salt, skummet MELK, SOYALECITIN, sukker, hornsalt, kanel.',
+      'Local craft: baked locally in Tromsdalen by Lefsekjerringa AS — a classic Northern Norwegian flatbread paired with sweet caramelized whey cheese.',
+    ],
+  },
 ];
