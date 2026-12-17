@@ -81,7 +81,7 @@ jobs:
         env:
           pnpm_config_dangerously_allow_all_builds: 'true'
           pnpm_config_node_linker: hoisted
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --node-linker hoisted
 
       - name: TypeScript safety check
         run: pnpm typecheck
