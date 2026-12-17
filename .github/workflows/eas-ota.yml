@@ -1,0 +1,111 @@
+name: Publish Expo OTA Update
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'EAS update branch / channel'
+        type: choice
+        required: true
+        default: 'production'
+        options:
+          - production
+          - preview
+      merge_v2_to_main:
+        description: 'Merge v2.0 into main first (also deploys Web PWA via Cloudflare Pages)'
+        type: boolean
+        required: true
+        default: true
+      message:
+        description: 'OTA update message (leave blank to use latest commit message)'
+        type: string
+        required: false
+        default: ''
+      platform:
+        description: 'Target platform for EAS update'
+        type: choice
+        required: true
+        default: 'android'
+        options:
+          - android
+          - all
+
+permissions:
+  contents: write
+
+concurrency:
+  group: eas-ota-${{ inputs.channel }}
+  cancel-in-progress: false
+
+jobs:
+  publish-ota:
+    name: Merge & Publish OTA (${{ inputs.channel }})
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Verify EXPO_TOKEN secret
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "::error::Missing EXPO_TOKEN secret. Add it in GitHub Repo Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.merge_v2_to_main && 'main' || 'v2.0' }}
+          fetch-depth: 0
+
+      - name: Merge v2.0 into main locally (pre-check)
+        if: ${{ inputs.merge_v2_to_main }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin v2.0
+          git merge --no-edit origin/v2.0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.21.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: TypeScript safety check
+        run: pnpm typecheck
+
+      - name: Push merged main branch (triggers Cloudflare Pages deploy)
+        if: ${{ inputs.merge_v2_to_main }}
+        run: git push origin main
+
+      - name: Setup Expo & EAS CLI
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Publish EAS OTA update
+        env:
+          INPUT_MESSAGE: ${{ inputs.message }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_PLATFORM: ${{ inputs.platform }}
+        run: |
+          UPDATE_MSG="$INPUT_MESSAGE"
+          if [ -z "$UPDATE_MSG" ]; then
+            UPDATE_MSG="$(git log -1 --pretty=%s)"
+          fi
+          echo "Publishing OTA to branch '$INPUT_CHANNEL' (platform: $INPUT_PLATFORM): $UPDATE_MSG"
+          eas update \
+            --branch "$INPUT_CHANNEL" \
+            --platform "$INPUT_PLATFORM" \
+            --message "$UPDATE_MSG" \
+            --non-interactive
