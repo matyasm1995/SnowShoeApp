@@ -69,19 +69,17 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 12.21.0
+          version: 9
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: 'pnpm'
 
       - name: Install dependencies
-        env:
-          pnpm_config_dangerously_allow_all_builds: 'true'
-          pnpm_config_node_linker: hoisted
-        run: pnpm install --frozen-lockfile --node-linker hoisted
+        run: |
+          pnpm install --frozen-lockfile --config.node-linker=hoisted
+          test -d node_modules/expo-asset && echo "expo-asset hoisted OK"
 
       - name: TypeScript safety check
         run: pnpm typecheck
