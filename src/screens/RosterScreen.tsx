@@ -1,3 +1,4 @@
+import { useRoute, type RouteProp } from '@react-navigation/native';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -38,7 +39,12 @@ import {
 import { CONFIG } from '../config';
 import { useActiveTour } from '../context/ActiveTourContext';
 import { getGuestMembers, useRoster } from '../hooks/useRoster';
-import { formatGuestCountCompact } from '../services/googleSheetsService';
+import {
+  formatGuestCountCompact,
+  parseCompanyDayOperations,
+  type CompanyDayTour,
+  type GuideAssignment,
+} from '../services/googleSheetsService';
 import { loadJson, saveJson } from '../services/persistence';
 import { colors, sharedStyles, touchTarget } from '../theme';
 import {
@@ -55,6 +61,8 @@ import {
 import { buildSharedRosterKey } from '../utils/rosterMerge';
 import { calculateClassicSkiSizing } from '../utils/skiSizing';
 
+type RosterRouteParams = { companyTourId?: string; ts?: number } | undefined;
+
 function showFeedback(title: string, message: string) {
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
     window.alert(`${title}\n\n${message}`);
@@ -64,8 +72,10 @@ function showFeedback(title: string, message: string) {
 }
 
 export function RosterScreen() {
+  const route = useRoute<RouteProp<{ Roster: RosterRouteParams }, 'Roster'>>();
   const {
     profile,
+    syncData,
     assignments,
     selectedAssignmentIdx,
     activeAssignment,
@@ -77,22 +87,77 @@ export function RosterScreen() {
     resetToToday,
   } = useActiveTour();
 
-  const isSkiTour = activeAssignment
-    ? activeAssignment.activity === 'ski' ||
-      activeAssignment.tourCategory === 'ski' ||
-      activeAssignment.tourName.toLowerCase().includes('ski')
+  const [rosterScope, setRosterScope] = useState<'mine' | 'company'>('mine');
+  const [selectedCompanyTourId, setSelectedCompanyTourId] = useState<string | null>(null);
+
+  const incomingCompanyTourId = route.params?.companyTourId;
+  const incomingTs = route.params?.ts;
+
+  useEffect(() => {
+    if (!incomingCompanyTourId) return;
+    setRosterScope('company');
+    setSelectedCompanyTourId(incomingCompanyTourId);
+  }, [incomingCompanyTourId, incomingTs]);
+
+  const companyTours = useMemo<CompanyDayTour[]>(() => {
+    if (!syncData) return [];
+    return parseCompanyDayOperations(
+      syncData.values,
+      syncData.notes,
+      syncData.comments,
+      syncData.backgrounds,
+      syncData.fontLines,
+      profile.initials,
+      selectedDate
+    ).tours;
+  }, [syncData, profile.initials, selectedDate]);
+
+  const selectedCompanyTour = useMemo<CompanyDayTour | null>(() => {
+    if (companyTours.length === 0) return null;
+    if (selectedCompanyTourId) {
+      const exact = companyTours.find((t) => t.id === selectedCompanyTourId);
+      if (exact) return exact;
+    }
+    return companyTours[0] ?? null;
+  }, [companyTours, selectedCompanyTourId]);
+
+  const effectiveTour: GuideAssignment | CompanyDayTour | null =
+    rosterScope === 'company' ? selectedCompanyTour : activeAssignment;
+
+  const isSkiTour = effectiveTour
+    ? ('activity' in effectiveTour && effectiveTour.activity === 'ski') ||
+      effectiveTour.tourCategory === 'ski' ||
+      effectiveTour.tourName.toLowerCase().includes('ski')
     : activeRoute.category === 'ski';
 
   const dayKey = useMemo(() => osloDateKey(selectedDate), [selectedDate]);
   const coGuides = useMemo(
-    () => (activeAssignment?.assignedGuides ?? []).filter(Boolean),
-    [activeAssignment]
+    () => (effectiveTour?.assignedGuides ?? []).filter(Boolean),
+    [effectiveTour]
   );
   const isDoubleDeparture = coGuides.length > 1;
   const sharedKey = useMemo(
-    () => (activeAssignment ? buildSharedRosterKey(dayKey, activeAssignment) : null),
-    [activeAssignment, dayKey]
+    () => (effectiveTour ? buildSharedRosterKey(dayKey, effectiveTour) : null),
+    [effectiveTour, dayKey]
   );
+  const isHelpingOtherTour = Boolean(
+    rosterScope === 'company' && selectedCompanyTour && !selectedCompanyTour.isMine
+  );
+
+  const effectiveTourKey = useMemo(() => {
+    if (rosterScope === 'mine') return tourKey;
+    if (!selectedCompanyTour) return `company_empty_${dayKey}`;
+    if (sharedKey) {
+      const matchedIdx = assignments.findIndex(
+        (a) => buildSharedRosterKey(dayKey, a) === sharedKey
+      );
+      if (matchedIdx >= 0) {
+        return `${dayKey}_${assignments[matchedIdx]!.tourName.replace(/\s+/g, '_')}_${matchedIdx}`;
+      }
+      return `company_${sharedKey}`;
+    }
+    return `company_${dayKey}_${selectedCompanyTour.id}`;
+  }, [rosterScope, tourKey, selectedCompanyTour, sharedKey, assignments, dayKey]);
 
   const [shareOverrides, setShareOverrides] = useState<Record<string, boolean>>({});
   const [guideFilter, setGuideFilter] = useState<string>('all');
@@ -105,13 +170,11 @@ export function RosterScreen() {
     setExpandedGuestId(null);
     setShowAddForm(false);
     setAutoFillBanner(null);
-  }, [tourKey]);
+  }, [effectiveTourKey]);
 
-  const sharedEnabled = Boolean(
-    sharedKey && (shareOverrides[sharedKey] ?? isDoubleDeparture)
-  );
+  const sharedEnabled = Boolean(sharedKey && (shareOverrides[sharedKey] ?? true));
 
-  const roster = useRoster(tourKey, {
+  const roster = useRoster(effectiveTourKey, {
     sharedKey,
     sharedEnabled,
     guideInitials: profile.initials || profile.fullName,
@@ -131,22 +194,22 @@ export function RosterScreen() {
   const [medicalNotes, setMedicalNotes] = useState('');
 
   const parsedCandidates = useMemo(() => {
-    if (!activeAssignment) return [];
+    if (!effectiveTour) return [];
 
     const commentBlocks: string[] = [];
-    for (const c of activeAssignment.commentsList || []) {
+    for (const c of effectiveTour.commentsList || []) {
       if (c.content) commentBlocks.push(c.content);
       for (const r of c.replies || []) {
         if (r.content) commentBlocks.push(r.content);
       }
     }
 
-    if (activeAssignment.cellNote) {
-      commentBlocks.push(activeAssignment.cellNote);
+    if (effectiveTour.cellNote) {
+      commentBlocks.push(effectiveTour.cellNote);
     }
 
     return parseGuestsFromCommentBlocks(commentBlocks);
-  }, [activeAssignment]);
+  }, [effectiveTour]);
 
   const autoFillCandidates = useMemo(
     () => filterAutoFillCandidates(parsedCandidates),
@@ -169,10 +232,10 @@ export function RosterScreen() {
     roster.syncStatus === 'offline' ||
     roster.syncStatus === 'unsupported';
 
-  // Auto-fill empty tour roster from Sheet comment guest lists once per tourKey
+  // Auto-fill empty tour roster from Sheet comment guest lists once per effectiveTourKey
   useEffect(() => {
     if (
-      !activeAssignment ||
+      !effectiveTour ||
       !roster.ready ||
       !sharedSyncSettled ||
       roster.guests.length > 0 ||
@@ -182,7 +245,7 @@ export function RosterScreen() {
     }
 
     let active = true;
-    const markerKey = `roster:autofilled:v1:${tourKey}`;
+    const markerKey = `roster:autofilled:v1:${effectiveTourKey}`;
     void loadJson<boolean>(markerKey).then((alreadyAutoFilled) => {
       if (!active || alreadyAutoFilled) return;
       void saveJson(markerKey, true);
@@ -198,8 +261,8 @@ export function RosterScreen() {
       active = false;
     };
   }, [
-    activeAssignment,
-    tourKey,
+    effectiveTour,
+    effectiveTourKey,
     roster.ready,
     roster.guests.length,
     roster.importGuests,
@@ -379,9 +442,9 @@ export function RosterScreen() {
   const isToday = new Date().toDateString() === selectedDate.toDateString();
 
   const sheetPaxMismatch =
-    Boolean(activeAssignment?.guestCount) &&
+    Boolean(effectiveTour?.guestCount) &&
     roster.totalGuestsCount > 0 &&
-    roster.totalGuestsCount !== activeAssignment!.guestCount;
+    roster.totalGuestsCount !== effectiveTour!.guestCount;
 
   return (
     <KeyboardAvoidingView
@@ -406,17 +469,24 @@ export function RosterScreen() {
               {dateLabel}
               {!isToday ? ' · Tap for Today' : ''}
             </Text>
-            {activeAssignment ? (
+            {effectiveTour ? (
               <Text style={styles.activeTourSub} numberOfLines={1}>
-                {activeAssignment.tourName} (
+                {effectiveTour.tourName} (
                 {formatGuestCountCompact(
-                  activeAssignment.guestCount,
-                  activeAssignment.guestBreakdown
+                  effectiveTour.guestCount,
+                  effectiveTour.guestBreakdown
                 )}
                 )
+                {rosterScope === 'company' && coGuides.length > 0
+                  ? ` · ${coGuides.join('+')}`
+                  : ''}
               </Text>
             ) : (
-              <Text style={styles.activeTourSub}>No tour assigned</Text>
+              <Text style={styles.activeTourSub}>
+                {rosterScope === 'company'
+                  ? 'No company tours scheduled'
+                  : 'No tour assigned'}
+              </Text>
             )}
           </Pressable>
 
@@ -428,7 +498,42 @@ export function RosterScreen() {
           </Pressable>
         </View>
 
-        {assignments.length > 1 ? (
+        <View style={styles.scopeToggleRow}>
+          <Pressable
+            onPress={() => setRosterScope('mine')}
+            style={[
+              styles.scopeToggleBtn,
+              rosterScope === 'mine' && styles.scopeToggleBtnActive,
+            ]}
+          >
+            <Text
+              style={[
+                styles.scopeToggleText,
+                rosterScope === 'mine' && styles.scopeToggleTextActive,
+              ]}
+            >
+              My Tours ({assignments.length})
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setRosterScope('company')}
+            style={[
+              styles.scopeToggleBtn,
+              rosterScope === 'company' && styles.scopeToggleBtnActiveCompany,
+            ]}
+          >
+            <Text
+              style={[
+                styles.scopeToggleText,
+                rosterScope === 'company' && styles.scopeToggleTextActive,
+              ]}
+            >
+              All Company ({companyTours.length})
+            </Text>
+          </Pressable>
+        </View>
+
+        {rosterScope === 'mine' && assignments.length > 1 ? (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -445,6 +550,38 @@ export function RosterScreen() {
                   <Text style={[styles.tourPillText, isSelected && styles.tourPillTextActive]}>
                     {tour.startTimeLabel ?? `${idx + 1}.`} {tour.tourName.slice(0, 18)} (
                     {tour.guestCount})
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        ) : null}
+
+        {rosterScope === 'company' && companyTours.length > 0 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.tourTabsScroll}
+          >
+            {companyTours.map((tour) => {
+              const isSelected = selectedCompanyTour?.id === tour.id;
+              const guideTag =
+                tour.assignedGuides.length > 0 ? ` · ${tour.assignedGuides.join('+')}` : '';
+              return (
+                <Pressable
+                  key={tour.id}
+                  onPress={() => setSelectedCompanyTourId(tour.id)}
+                  style={[
+                    styles.tourPill,
+                    tour.isMine && !isSelected && styles.tourPillMine,
+                    isSelected &&
+                      (tour.isMine ? styles.tourPillActive : styles.tourPillActiveCompany),
+                  ]}
+                >
+                  <Text style={[styles.tourPillText, isSelected && styles.tourPillTextActive]}>
+                    {tour.startTimeLabel ? `${tour.startTimeLabel} ` : ''}
+                    {tour.tourName.slice(0, 18)}
+                    {guideTag} ({tour.guestCount})
                   </Text>
                 </Pressable>
               );
@@ -590,15 +727,27 @@ export function RosterScreen() {
           </View>
         ) : null}
 
-        {activeAssignment && (isDoubleDeparture || sharedEnabled) ? (
-          <View style={styles.sharedBar}>
+        {effectiveTour ? (
+          <View style={[styles.sharedBar, isHelpingOtherTour && styles.sharedBarHelping]}>
             <View style={styles.sharedBarLeft}>
               <View style={styles.sharedTitleRow}>
-                <Share2 color={colors.accent} size={15} />
-                <Text style={styles.sharedBarTitle}>
-                  {isDoubleDeparture
-                    ? `Shared Departure · ${coGuides.join(' + ')}`
-                    : 'Shared Roster Active'}
+                <Share2 color={isHelpingOtherTour ? colors.ice : colors.accent} size={15} />
+                <Text
+                  style={[
+                    styles.sharedBarTitle,
+                    isHelpingOtherTour && styles.sharedBarTitleHelping,
+                  ]}
+                  numberOfLines={1}
+                >
+                  {isHelpingOtherTour
+                    ? coGuides.length > 0
+                      ? `Helping on ${coGuides.join(' + ')}'s Tour · Shared Live`
+                      : 'Company Tour · Shared Live'
+                    : isDoubleDeparture
+                      ? `Shared Departure · ${coGuides.join(' + ')}`
+                      : sharedEnabled
+                        ? 'Team Shared Roster'
+                        : 'Team Sharing Paused'}
                 </Text>
               </View>
               <Text style={styles.sharedBarSub}>
@@ -611,7 +760,9 @@ export function RosterScreen() {
                       : roster.syncStatus === 'unsupported'
                         ? 'Local only · deploy updated Code.gs to enable live sync'
                         : sharedEnabled
-                          ? 'Ready to sync with co-guide'
+                          ? isHelpingOtherTour
+                            ? 'Edits sync live back to the assigned guide'
+                            : 'Open to all guides · edits sync live'
                           : 'Sharing paused (local only)'}
               </Text>
             </View>
@@ -622,7 +773,11 @@ export function RosterScreen() {
                   accessibilityRole="button"
                   onPress={() => void roster.syncNow()}
                   disabled={roster.syncStatus === 'syncing'}
-                  style={({ pressed }) => [styles.sharedSyncBtn, pressed && styles.pressed]}
+                  style={({ pressed }) => [
+                    styles.sharedSyncBtn,
+                    isHelpingOtherTour && styles.sharedSyncBtnHelping,
+                    pressed && styles.pressed,
+                  ]}
                 >
                   {roster.syncStatus === 'syncing' ? (
                     <ActivityIndicator color={colors.background} size="small" />
@@ -659,10 +814,10 @@ export function RosterScreen() {
 
         <View style={styles.rosterHeader}>
           <View style={styles.rosterCountRow}>
-            <Users color={colors.accent} size={18} />
+            <Users color={isHelpingOtherTour ? colors.ice : colors.accent} size={18} />
             <Text style={styles.rosterTitle}>
               Guests ({roster.totalGuestsCount}
-              {activeAssignment?.guestCount ? ` / ${activeAssignment.guestCount}` : ''})
+              {effectiveTour?.guestCount ? ` / ${effectiveTour.guestCount}` : ''})
             </Text>
             {roster.checkedInCount > 0 ? (
               <View style={styles.checkedCountPill}>
@@ -673,18 +828,6 @@ export function RosterScreen() {
             ) : null}
           </View>
           <View style={styles.rosterHeaderRight}>
-            {activeAssignment && !isDoubleDeparture && !sharedEnabled && sharedKey ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() =>
-                  setShareOverrides((prev) => ({ ...prev, [sharedKey]: true }))
-                }
-                style={({ pressed }) => [styles.shareMiniBtn, pressed && styles.pressed]}
-              >
-                <Share2 color={colors.accentSoft} size={13} />
-                <Text style={styles.shareMiniText}>Share</Text>
-              </Pressable>
-            ) : null}
             {roster.guests.length > 0 ? (
               <Pressable onPress={handleClearAll} style={styles.resetBtn}>
                 <RotateCcw color={colors.textSecondary} size={14} />
@@ -739,7 +882,7 @@ export function RosterScreen() {
         {sheetPaxMismatch ? (
           <View style={styles.mismatchBanner}>
             <Text style={styles.mismatchText}>
-              Sheet 1.6 shows {activeAssignment!.guestCount} pax vs {roster.totalGuestsCount} in
+              Sheet 1.6 shows {effectiveTour!.guestCount} pax vs {roster.totalGuestsCount} in
               roster — check moved or manual bookings.
             </Text>
           </View>
@@ -747,7 +890,9 @@ export function RosterScreen() {
 
         {roster.guests.length === 0 ? (
           <Text style={sharedStyles.secondary}>
-            No guests yet. Tap Manifest to import from iTicket or + Add Guest above.
+            {rosterScope === 'mine' && !activeAssignment && companyTours.length > 0
+              ? 'No tour assigned to you on this date. Tap All Company above to view or edit another guide’s roster.'
+              : 'No guests yet. Tap Manifest to import from iTicket or + Add Guest above.'}
           </Text>
         ) : (
           <View style={styles.guestList}>
@@ -1292,8 +1437,8 @@ export function RosterScreen() {
                   </Text>
                   {parsedXlsxSheets.map((sheet, idx) => {
                     const matchesTime =
-                      Boolean(activeAssignment?.startTimeLabel) &&
-                      sheet.startTime === activeAssignment?.startTimeLabel;
+                      Boolean(effectiveTour?.startTimeLabel) &&
+                      sheet.startTime === effectiveTour?.startTimeLabel;
                     return (
                       <Pressable
                         key={`${sheet.sheetName}-${idx}`}
@@ -1325,8 +1470,9 @@ export function RosterScreen() {
               ) : (
                 <>
                   <Text style={styles.modalHint}>
-                    Imports locally on your phone (never uploaded). Keeps Sheet 1.6 as headcount
-                    truth.
+                    {sharedEnabled
+                      ? 'Syncs live with the team roster (auto-deleted after 48h). Keeps Sheet 1.6 as headcount truth.'
+                      : 'Saved locally on your phone. Keeps Sheet 1.6 as headcount truth.'}
                   </Text>
 
                   <Pressable
@@ -1452,6 +1598,37 @@ const styles = StyleSheet.create({
   dateCenter: { flex: 1, alignItems: 'center', paddingVertical: 4 },
   dateLabelText: { color: colors.text, fontSize: 14, fontWeight: '800' },
   activeTourSub: { color: colors.accentSoft, fontSize: 11, fontWeight: '700' },
+  scopeToggleRow: {
+    flexDirection: 'row',
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 3,
+    gap: 4,
+  },
+  scopeToggleBtn: {
+    flex: 1,
+    minHeight: 36,
+    borderRadius: 9,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+  },
+  scopeToggleBtnActive: {
+    backgroundColor: colors.accent,
+  },
+  scopeToggleBtnActiveCompany: {
+    backgroundColor: colors.ice,
+  },
+  scopeToggleText: {
+    color: colors.textSecondary,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  scopeToggleTextActive: {
+    color: colors.background,
+  },
   tourTabsScroll: { gap: 6, paddingVertical: 2 },
   tourPill: {
     paddingHorizontal: 10,
@@ -1461,7 +1638,9 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     borderWidth: 1,
   },
+  tourPillMine: { borderColor: colors.accent },
   tourPillActive: { backgroundColor: colors.accent, borderColor: colors.accent },
+  tourPillActiveCompany: { backgroundColor: colors.ice, borderColor: colors.ice },
   tourPillText: { color: colors.textSecondary, fontSize: 12, fontWeight: '700' },
   tourPillTextActive: { color: colors.background, fontWeight: '800' },
   actionRow: { flexDirection: 'row', gap: 8 },
@@ -1798,9 +1977,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
+  sharedBarHelping: {
+    backgroundColor: colors.iceDarkBg,
+    borderColor: colors.ice,
+  },
   sharedBarLeft: { flex: 1, gap: 2 },
   sharedTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  sharedBarTitle: { color: colors.accentSoft, fontSize: 13, fontWeight: '800' },
+  sharedBarTitle: { color: colors.accentSoft, fontSize: 13, fontWeight: '800', flexShrink: 1 },
+  sharedBarTitleHelping: { color: colors.ice },
   sharedBarSub: { color: colors.textSecondary, fontSize: 11, fontWeight: '600' },
   sharedBarActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   sharedSyncBtn: {
@@ -1812,6 +1996,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     minHeight: 34,
+  },
+  sharedSyncBtnHelping: {
+    backgroundColor: colors.ice,
   },
   sharedSyncBtnText: { color: colors.background, fontSize: 12, fontWeight: '800' },
   sharedTogglePill: {
@@ -1830,18 +2017,6 @@ const styles = StyleSheet.create({
   },
   sharedToggleText: { color: colors.text, fontSize: 11, fontWeight: '800' },
   rosterHeaderRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  shareMiniBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: colors.accentDarkBg,
-    borderColor: colors.accent,
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-  },
-  shareMiniText: { color: colors.accentSoft, fontSize: 11, fontWeight: '800' },
   guideFilterRow: { gap: 6, paddingVertical: 2 },
   guideFilterPill: {
     backgroundColor: colors.surface,

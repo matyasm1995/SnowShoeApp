@@ -1594,7 +1594,7 @@ export function ScheduleScreen() {
           }}
         />
       ) : null}
-      {/* Company Tour Read-Only Sheet Details Modal (All Trips View) */}
+      {/* Company Tour Sheet Details & Roster Modal (All Trips View) */}
       <Modal
         visible={inspectedCompanyTour !== null}
         animationType="slide"
@@ -1618,6 +1618,33 @@ export function ScheduleScreen() {
             <ScrollView contentContainerStyle={styles.modalBody}>
               {inspectedCompanyTour ? (
                 <>
+                  <Pressable
+                    onPress={() => {
+                      const targetId = inspectedCompanyTour.id;
+                      setInspectedCompanyTour(null);
+                      const parent = navigation.getParent<{
+                        navigate: (
+                          screen: 'Roster',
+                          params?: { companyTourId?: string; ts?: number }
+                        ) => void;
+                      }>();
+                      parent?.navigate('Roster', {
+                        companyTourId: targetId,
+                        ts: Date.now(),
+                      });
+                    }}
+                    style={({ pressed }) => [
+                      touchTarget,
+                      styles.companyOpenRosterBtn,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Users color={colors.background} size={17} />
+                    <Text style={styles.companyOpenRosterBtnText}>
+                      Open / Edit Shared Roster
+                    </Text>
+                  </Pressable>
+
                   <View style={styles.companyDetailCard}>
                     <Text style={styles.companyDetailLabel}>
                       SCHEDULE CELL
@@ -2115,6 +2142,21 @@ const styles = StyleSheet.create({
   driverPillText: { color: colors.ice, fontSize: 12, fontWeight: '800' },
   driverPillTextMine: { color: '#FFFFFF' },
   allGuidesFallback: { color: colors.textSecondary, fontSize: 12, flex: 1 },
+  companyOpenRosterBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: colors.ice,
+    borderRadius: 12,
+    minHeight: 46,
+    paddingHorizontal: 14,
+  },
+  companyOpenRosterBtnText: {
+    color: colors.background,
+    fontSize: 14,
+    fontWeight: '800',
+  },
   companyDetailCard: {
     backgroundColor: '#0E1116',
     borderColor: colors.border,

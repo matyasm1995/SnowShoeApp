@@ -2776,7 +2776,7 @@ function pruneOldSharedRosters(props) {
   try {
     var all = props.getProperties();
     var keys = Object.keys(all);
-    var cutoffMs = Date.now() - 3 * 86400000;
+    var cutoffMs = Date.now() - 2 * 86400000; // Auto-delete shared rosters after 48h (GDPR hygiene)
     for (var i = 0; i < keys.length; i++) {
       var k = keys[i];
       if (k.indexOf(SHARED_ROSTER_PREFIX) !== 0) continue;

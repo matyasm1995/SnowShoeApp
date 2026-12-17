@@ -55,7 +55,7 @@ import { colors } from './src/theme';
 export type RootTabParamList = {
   Schedule: NavigatorScreenParams<ScheduleStackParamList>;
   Weather: { spotId?: string } | undefined;
-  Roster: undefined;
+  Roster: { companyTourId?: string; ts?: number } | undefined;
   FieldGuide: undefined;
   Settings: undefined;
 };
