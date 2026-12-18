@@ -38,9 +38,13 @@ import { ActiveTourProvider, useActiveTour } from './src/context/ActiveTourConte
 import { TrackingProvider, useTracking } from './src/context/TrackingContext';
 import { EmergencyHelpScreen } from './src/screens/EmergencyHelpScreen';
 import { FieldGuideScreen } from './src/screens/FieldGuideScreen';
+import { NotificationsScreen } from './src/screens/NotificationsScreen';
 import { RosterScreen } from './src/screens/RosterScreen';
 import { ScheduleScreen } from './src/screens/ScheduleScreen';
-import { SettingsScreen } from './src/screens/SettingsScreen';
+import {
+  SettingsScreen,
+  type SettingsStackParamList,
+} from './src/screens/SettingsScreen';
 import {
   TourOverviewScreen,
   type ScheduleStackParamList,
@@ -57,7 +61,7 @@ export type RootTabParamList = {
   Weather: { spotId?: string } | undefined;
   Roster: { companyTourId?: string; ts?: number } | undefined;
   FieldGuide: undefined;
-  Settings: undefined;
+  Settings: NavigatorScreenParams<SettingsStackParamList> | undefined;
 };
 
 export type RootStackParamList = {
@@ -67,6 +71,7 @@ export type RootStackParamList = {
 
 const Tab = createBottomTabNavigator<RootTabParamList>();
 const ScheduleStack = createNativeStackNavigator<ScheduleStackParamList>();
+const SettingsStack = createNativeStackNavigator<SettingsStackParamList>();
 const RootStack = createNativeStackNavigator<RootStackParamList>();
 
 const navRef = createNavigationContainerRef<RootStackParamList>();
@@ -91,7 +96,13 @@ const webLinking = {
           Weather: 'weather',
           Roster: 'roster',
           FieldGuide: 'guide',
-          Settings: 'settings',
+          Settings: {
+            initialRouteName: 'SettingsHome',
+            screens: {
+              SettingsHome: 'settings',
+              Notifications: 'settings/notifications',
+            },
+          },
         },
       },
       EmergencyHelp: 'emergency',
@@ -167,6 +178,33 @@ function ScheduleStackNavigator() {
   );
 }
 
+function SettingsStackNavigator() {
+  return (
+    <SettingsStack.Navigator
+      initialRouteName="SettingsHome"
+      screenOptions={{
+        headerStyle: { backgroundColor: colors.background },
+        headerTintColor: colors.text,
+        headerTitleStyle: { fontWeight: '800', fontSize: 17 },
+        headerShadowVisible: false,
+        contentStyle: { backgroundColor: colors.background },
+        headerRight: () => <EmergencyHeaderButton />,
+      }}
+    >
+      <SettingsStack.Screen
+        name="SettingsHome"
+        component={SettingsScreen}
+        options={{ title: 'Preferences' }}
+      />
+      <SettingsStack.Screen
+        name="Notifications"
+        component={NotificationsScreen}
+        options={{ title: 'Notifications' }}
+      />
+    </SettingsStack.Navigator>
+  );
+}
+
 function MainTabsNavigator() {
   const insets = useSafeAreaInsets();
   const bottomInset = Math.max(insets.bottom, 8);
@@ -239,9 +277,9 @@ function MainTabsNavigator() {
       />
       <Tab.Screen
         name="Settings"
-        component={SettingsScreen}
+        component={SettingsStackNavigator}
         options={{
-          title: 'Preferences',
+          headerShown: false,
           tabBarLabel: 'Settings',
           tabBarIcon: ({ color }) => <Settings color={color} size={25} />,
         }}

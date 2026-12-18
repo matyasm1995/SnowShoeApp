@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -27,7 +29,6 @@ import { BugReportModal } from '../components/BugReportModal';
 import { CompanyManualModal } from '../components/CompanyManualModal';
 import { GuideManualModal } from '../components/GuideManualModal';
 import { ReleaseNotesModal } from '../components/ReleaseNotesModal';
-import { RoadAlertSettingsCard } from '../components/RoadStatusCard';
 import { CONFIG } from '../config';
 import { useActiveTour } from '../context/ActiveTourContext';
 import { useTracking } from '../context/TrackingContext';
@@ -48,11 +49,23 @@ import {
   type GuideProfile,
 } from '../services/googleSheetsService';
 import {
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  loadNotificationPreferences,
+  subscribeNotificationPreferences,
+  summarizeNotificationPreferences,
+  type GuideNotificationPreferences,
+} from '../services/notificationPreferencesService';
+import {
   isServerPushRegistered,
   registerDeviceForPushDispatch,
 } from '../services/notificationService';
 import {
-  enableWebPushNotifications,
+  DEFAULT_ROAD_ALERT_PREFERENCES,
+  loadRoadAlertPreferences,
+  subscribeRoadAlertPreferences,
+  type RoadAlertPreferences,
+} from '../services/roadStatusService';
+import {
   getWebPushStatus,
   syncWebPushIfGranted,
   type WebPushStatus,
@@ -60,7 +73,15 @@ import {
 import { colors, sharedStyles, touchTarget } from '../theme';
 import { osloDateKey } from '../utils/format';
 
+export type SettingsStackParamList = {
+  SettingsHome: undefined;
+  Notifications: undefined;
+};
+
+type NavProp = NativeStackNavigationProp<SettingsStackParamList, 'SettingsHome'>;
+
 export function SettingsScreen() {
+  const navigation = useNavigation<NavProp>();
   const { reloadProfileAndCache, activeAssignment, selectedDate } = useActiveTour();
   const { trackingActive } = useTracking();
   const [initials, setInitials] = useState<string>(CONFIG.defaults.guideInitials);
@@ -76,8 +97,12 @@ export function SettingsScreen() {
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [serverPushActive, setServerPushActive] = useState(false);
   const [webPushStatus, setWebPushStatus] = useState<WebPushStatus>('unsupported');
-  const [webPushBusy, setWebPushBusy] = useState(false);
-  const [webPushMessage, setWebPushMessage] = useState<string | null>(null);
+  const [notifPrefs, setNotifPrefs] = useState<GuideNotificationPreferences>(
+    DEFAULT_NOTIFICATION_PREFERENCES
+  );
+  const [roadPrefs, setRoadPrefs] = useState<RoadAlertPreferences>(
+    DEFAULT_ROAD_ALERT_PREFERENCES
+  );
 
   const updateInfo = getInstalledUpdateInfo();
 
@@ -85,37 +110,41 @@ export function SettingsScreen() {
 
   useEffect(() => {
     void (async () => {
-      const [profile, pushReg, wpStatus] = await Promise.all([
-        getGuideProfile(),
-        isServerPushRegistered(),
-        getWebPushStatus(),
-      ]);
+      const profile = await getGuideProfile();
       setInitials(profile.initials);
       setFullName(profile.fullName);
       setContractType(profile.contractType);
       setDefaultMountain(profile.defaultMountain);
-      setServerPushActive(pushReg);
-      setWebPushStatus(wpStatus);
     })();
+    const unsubNotif = subscribeNotificationPreferences(setNotifPrefs);
+    const unsubRoad = subscribeRoadAlertPreferences(setRoadPrefs);
+    return () => {
+      unsubNotif();
+      unsubRoad();
+    };
   }, []);
 
-  const handleEnableWebPush = async () => {
-    setWebPushBusy(true);
-    setWebPushMessage(null);
-    try {
-      const currentProfile: GuideProfile = {
-        initials: initials.trim() || CONFIG.defaults.guideInitials,
-        fullName: fullName.trim() || CONFIG.defaults.guideFullName,
-        contractType,
-        defaultMountain,
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      void (async () => {
+        const [pushReg, wpStatus, loadedNotif, loadedRoad] = await Promise.all([
+          isServerPushRegistered(),
+          getWebPushStatus(),
+          loadNotificationPreferences(),
+          loadRoadAlertPreferences(),
+        ]);
+        if (!active) return;
+        setServerPushActive(pushReg);
+        setWebPushStatus(wpStatus);
+        setNotifPrefs(loadedNotif);
+        setRoadPrefs(loadedRoad);
+      })();
+      return () => {
+        active = false;
       };
-      const res = await enableWebPushNotifications(currentProfile);
-      setWebPushStatus(res.status);
-      setWebPushMessage(res.message);
-    } finally {
-      setWebPushBusy(false);
-    }
-  };
+    }, [])
+  );
 
   const handleSave = async () => {
     const updated: GuideProfile = {
@@ -130,7 +159,6 @@ export function SettingsScreen() {
       const ok = await syncWebPushIfGranted(updated, true);
       if (ok) {
         setWebPushStatus('active');
-        setWebPushMessage('Profile & notifications updated.');
       }
     } else {
       const ok = await registerDeviceForPushDispatch(updated, true);
@@ -354,81 +382,31 @@ export function SettingsScreen() {
         <Text style={styles.saveBtnText}>{saved ? 'Preferences Saved!' : 'Save Settings'}</Text>
       </Pressable>
 
-      {/* 4b. Web / iPhone PWA Push Notifications */}
-      {Platform.OS === 'web' ? (
-        <View
-          style={[
-            sharedStyles.card,
-            styles.cardGap,
-            webPushStatus === 'active' && styles.webPushActiveCard,
-          ]}
-        >
-          <View style={styles.webPushHeader}>
-            <Bell
-              color={webPushStatus === 'active' ? colors.success : colors.accent}
-              size={20}
-            />
-            <View style={styles.contractTextCol}>
-              <Text style={styles.previewTitle}>
-                {webPushStatus === 'active'
-                  ? 'All Notifications Active'
-                  : 'All Notifications'}
-              </Text>
-              <Text style={styles.previewSub}>
-                {webPushStatus === 'needs_home_screen'
-                  ? 'On iPhone: tap Share → Add to Home Screen, then open TO Guides from the Home Screen icon to enable notifications.'
-                  : webPushStatus === 'denied'
-                    ? 'Notifications are blocked for this site. Enable them in your iPhone / browser notification settings.'
-                    : webPushStatus === 'unsupported'
-                      ? 'This browser does not support Web Push (requires iOS 16.4+ Home Screen app or Chrome/Safari).'
-                      : webPushStatus === 'active'
-                        ? 'This device receives the 08:30 morning briefing, 18:30 tomorrow schedule, and post-trip report reminders.'
-                        : 'Tap below to allow the 08:30 morning briefing, 18:30 tomorrow schedule, and post-trip report reminders.'}
-              </Text>
-            </View>
-          </View>
-
-          {webPushStatus === 'prompt' || webPushStatus === 'active' ? (
-            <Pressable
-              onPress={() => void handleEnableWebPush()}
-              disabled={webPushBusy}
-              style={({ pressed }) => [
-                touchTarget,
-                webPushStatus === 'active' ? styles.webPushResyncBtn : styles.webPushEnableBtn,
-                pressed && styles.pressed,
-              ]}
-            >
-              {webPushBusy ? (
-                <ActivityIndicator
-                  color={webPushStatus === 'active' ? colors.text : colors.background}
-                  size="small"
-                />
-              ) : (
-                <Bell
-                  color={webPushStatus === 'active' ? colors.text : colors.background}
-                  size={18}
-                />
-              )}
-              <Text
-                style={
-                  webPushStatus === 'active'
-                    ? styles.webPushResyncText
-                    : styles.webPushEnableText
-                }
-              >
-                {webPushStatus === 'active'
-                  ? 'Re-sync Notifications'
-                  : 'Enable All Notifications'}
-              </Text>
-            </Pressable>
-          ) : null}
-
-          {webPushMessage ? <Text style={styles.webPushFeedback}>{webPushMessage}</Text> : null}
+      {/* 4b. Consolidated Notifications Screen */}
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => navigation.navigate('Notifications')}
+        style={({ pressed }) => [
+          sharedStyles.card,
+          styles.manualBtn,
+          pressed && styles.pressed,
+        ]}
+      >
+        <Bell color={colors.accent} size={20} />
+        <View style={styles.contractTextCol}>
+          <Text style={styles.previewTitle}>Notifications</Text>
+          <Text style={styles.previewSub} numberOfLines={2}>
+            {Platform.OS === 'web' && webPushStatus !== 'active'
+              ? webPushStatus === 'needs_home_screen'
+                ? 'Add to Home Screen on iPhone to enable push'
+                : webPushStatus === 'denied'
+                  ? 'Blocked in browser settings · Tap for details'
+                  : 'Tap to enable & configure notifications'
+              : summarizeNotificationPreferences(notifPrefs, roadPrefs)}
+          </Text>
         </View>
-      ) : null}
-
-      {/* 4c. Vegvesen Road Status Notification Switches (Auto Assigned Tour vs Manual Routes) */}
-      <RoadAlertSettingsCard />
+        <ChevronRight color={colors.textSecondary} size={20} />
+      </Pressable>
 
       {/* 5. Tromsø Outdoor Company Guide Manual */}
       <Pressable
@@ -691,46 +669,6 @@ const styles = StyleSheet.create({
   },
   previewTitle: { color: colors.text, fontSize: 15, fontWeight: '800' },
   previewSub: { color: colors.textSecondary, fontSize: 12 },
-  webPushActiveCard: {
-    borderColor: colors.success,
-    backgroundColor: colors.successDarkBg,
-  },
-  webPushHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  webPushEnableBtn: {
-    backgroundColor: colors.accent,
-    borderRadius: 12,
-    flexDirection: 'row',
-    gap: 8,
-    paddingHorizontal: 14,
-  },
-  webPushEnableText: {
-    color: colors.background,
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  webPushResyncBtn: {
-    backgroundColor: colors.surfaceElevated,
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: 12,
-    flexDirection: 'row',
-    gap: 8,
-    paddingHorizontal: 14,
-  },
-  webPushResyncText: {
-    color: colors.text,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  webPushFeedback: {
-    color: colors.textSecondary,
-    fontSize: 12,
-    lineHeight: 17,
-  },
   infoCard: { alignItems: 'center', gap: 4, paddingVertical: 16 },
   infoTitle: { color: colors.textSecondary, fontSize: 13, fontWeight: '800' },
   infoLine: { color: colors.textSecondary, fontSize: 12 },

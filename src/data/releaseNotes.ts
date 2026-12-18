@@ -42,14 +42,14 @@ export const RELEASE_NOTES: readonly ReleaseNoteEntry[] = [
           "One-tap allergen reference (Gluten, 100% Cow's Milk, Soy) plus the real Lefsekjerringa label photo in Field Guide, Roster, and Lyngen Tour.",
       },
       {
+        title: 'Unified Notifications Screen',
+        detail:
+          'Open Settings → Notifications to toggle Morning Briefing (08:30), Evening Schedule (18:30), Post-Trip Report reminders, and Vegvesen road alerts in one place.',
+      },
+      {
         title: 'Hurtigruten Boat vs. Shop Counts',
         detail:
           'Afternoon Hurtigruten trips now break down On Board (or Forecast) vs. Shop guests and label which sheet column each comment came from.',
-      },
-      {
-        title: 'Faster Sync & Smarter Schedule Parsing',
-        detail:
-          'Faster Sheet 1.6 sync, dedicated minibus driver detection, compact Level 1–2 avalanche strip, and smoother GPS elevation tracking.',
       },
     ],
   },

@@ -629,6 +629,9 @@ function doPost(e) {
     if (body.action === "update_road_alert_prefs") {
       return handleUpdateRoadAlertPrefs(body);
     }
+    if (body.action === "update_notification_prefs") {
+      return handleUpdateNotificationPrefs(body);
+    }
 
     var pairs = [
       "fvv=1",
@@ -808,6 +811,9 @@ function handleRegisterPush(body) {
 
   if (body.roadAlertPrefs && typeof body.roadAlertPrefs === "object") {
     v2SaveGuideRoadAlertPrefs(initials, body.roadAlertPrefs);
+  }
+  if (body.notificationPrefs && typeof body.notificationPrefs === "object") {
+    v2SaveGuideNotificationPrefs(initials, body.notificationPrefs);
   }
 
   return jsonOut({ status: "success", registered: true });
@@ -1696,11 +1702,13 @@ function sendDailyTomorrowNotifications() {
 
   var row = values[rowIdx] || [];
   var fontLineRow = fontLines[rowIdx] || [];
+  var allNotifPrefs = loadJsonPropObject(NOTIFICATION_PREFS_PROP_KEY);
   var messages = [];
 
   for (var i = 0; i < tokens.length; i++) {
     var sub = subs[tokens[i]];
     if (!sub || !sub.token || !sub.initials) continue;
+    if (!v2GetGuideNotificationPrefs(allNotifPrefs, sub.initials).eveningDispatch) continue;
     try {
       var msg = pushBuildNotificationForGuide(headerRow, row, fontLineRow, sub, dayLabel, syncedClock, values);
       messages.push({
@@ -1821,6 +1829,9 @@ function handleRegisterWebPush(body) {
   if (body.roadAlertPrefs && typeof body.roadAlertPrefs === "object") {
     v2SaveGuideRoadAlertPrefs(initials, body.roadAlertPrefs);
   }
+  if (body.notificationPrefs && typeof body.notificationPrefs === "object") {
+    v2SaveGuideNotificationPrefs(initials, body.notificationPrefs);
+  }
 
   return jsonOut({ status: "success", registered: true, platform: "web" });
 }
@@ -1926,12 +1937,14 @@ function sendDailyWebPushNotifications(headerRow, row, fontLineRow, dayLabel, sy
   var accessToken = getFcmV1AccessToken();
   if (!accessToken) return;
 
+  var allNotifPrefs = loadJsonPropObject(NOTIFICATION_PREFS_PROP_KEY);
   var staleWebTokens = [];
   var sentCount = 0;
 
   for (var i = 0; i < webTokens.length; i++) {
     var sub = webSubs[webTokens[i]];
     if (!sub || !sub.fcmToken || !sub.initials) continue;
+    if (!v2GetGuideNotificationPrefs(allNotifPrefs, sub.initials).eveningDispatch) continue;
 
     try {
       var msg = pushBuildNotificationForGuide(headerRow, row, fontLineRow, sub, dayLabel, syncedClock, values);
@@ -2348,6 +2361,7 @@ function checkAndSendPostTripWebNotifications() {
   var submittedMap = loadJsonPropObject(SUBMITTED_REPORTS_PROP_KEY);
   var todaySubmitted = Array.isArray(submittedMap[todayIso]) ? submittedMap[todayIso] : [];
   var sentMap = loadJsonPropObject(POST_TRIP_SENT_PROP_KEY);
+  var allNotifPrefs = loadJsonPropObject(NOTIFICATION_PREFS_PROP_KEY);
 
   var accessToken = null;
   var staleWebTokens = [];
@@ -2357,6 +2371,7 @@ function checkAndSendPostTripWebNotifications() {
   for (var i = 0; i < webTokens.length; i++) {
     var sub = webSubs[webTokens[i]];
     if (!sub || !sub.fcmToken || !sub.initials) continue;
+    if (!v2GetGuideNotificationPrefs(allNotifPrefs, sub.initials).tripReportReminders) continue;
 
     var tours = pushExtractGuideToursForRow(headerRow, row, fontLineRow, noteRow, sub.initials);
     if (tours.length === 0) continue;
@@ -4239,11 +4254,13 @@ function sendMorningBriefingNotifications() {
 
   var env = v2FetchBriefingEnvironment(todayIso);
   var sentMap = loadJsonPropObject(MORNING_BRIEFING_SENT_PROP_KEY);
+  var allNotifPrefs = loadJsonPropObject(NOTIFICATION_PREFS_PROP_KEY);
   var newlySent = [];
   var totalNotified = 0;
 
   for (var i = 0; i < guideKeys.length; i++) {
     var initials = guideKeys[i];
+    if (!v2GetGuideNotificationPrefs(allNotifPrefs, initials).morningBriefing) continue;
     var sub = guidesMap[initials];
     var dedupKey = todayIso + ":" + initials;
     if (sentMap[dedupKey]) continue;
@@ -4740,6 +4757,56 @@ function handleUpdateRoadAlertPrefs(body) {
     status: "success",
     initials: initials,
     roadAlertPrefs: saved
+  });
+}
+
+var NOTIFICATION_PREFS_PROP_KEY = "GUIDE_NOTIFICATION_PREFS_V1";
+
+function v2NormalizeNotificationPrefs(raw) {
+  return {
+    morningBriefing: raw && typeof raw.morningBriefing === "boolean" ? raw.morningBriefing : true,
+    eveningDispatch: raw && typeof raw.eveningDispatch === "boolean" ? raw.eveningDispatch : true,
+    tripReportReminders: raw && typeof raw.tripReportReminders === "boolean" ? raw.tripReportReminders : true
+  };
+}
+
+function v2SaveGuideNotificationPrefs(initials, rawPrefs) {
+  var normInit = String(initials || "").trim().toUpperCase();
+  if (!normInit) return null;
+  var normalized = v2NormalizeNotificationPrefs(rawPrefs);
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var allPrefs = loadJsonPropObject(NOTIFICATION_PREFS_PROP_KEY);
+    allPrefs[normInit] = {
+      morningBriefing: normalized.morningBriefing,
+      eveningDispatch: normalized.eveningDispatch,
+      tripReportReminders: normalized.tripReportReminders,
+      updatedAt: new Date().toISOString()
+    };
+    saveJsonPropObject(NOTIFICATION_PREFS_PROP_KEY, allPrefs);
+  } finally {
+    lock.releaseLock();
+  }
+  return normalized;
+}
+
+function v2GetGuideNotificationPrefs(allPrefsMap, initials) {
+  var normInit = String(initials || "").trim().toUpperCase();
+  var entry = allPrefsMap && allPrefsMap[normInit];
+  return v2NormalizeNotificationPrefs(entry);
+}
+
+function handleUpdateNotificationPrefs(body) {
+  var initials = String((body && body.initials) || "").trim().toUpperCase();
+  if (!initials) {
+    return jsonOut({ status: "error", message: "Missing initials." });
+  }
+  var saved = v2SaveGuideNotificationPrefs(initials, body.notificationPrefs || {});
+  return jsonOut({
+    status: "success",
+    initials: initials,
+    notificationPrefs: saved
   });
 }
 

@@ -9,6 +9,7 @@ import type {
   GuideAssignment,
   GuideProfile,
 } from './googleSheetsService';
+import { loadNotificationPreferences } from './notificationPreferencesService';
 import { loadRoadAlertPreferences } from './roadStatusService';
 import type { SubmittedTripReportRecord } from './tripReportService';
 
@@ -79,6 +80,20 @@ async function ensureNotificationPermission(interactive = false): Promise<boolea
   }
 }
 
+export async function getNativeNotificationPermissionStatus(): Promise<
+  'granted' | 'denied' | 'undetermined' | 'unsupported'
+> {
+  if (Platform.OS === 'web') return 'unsupported';
+  try {
+    const existing = await Notifications.getPermissionsAsync();
+    if (existing.status === 'granted') return 'granted';
+    if (existing.status === 'denied') return 'denied';
+    return 'undetermined';
+  } catch {
+    return 'unsupported';
+  }
+}
+
 export async function isServerPushRegistered(): Promise<boolean> {
   try {
     const raw = await AsyncStorage.getItem(PUSH_REGISTRATION_KEY);
@@ -130,7 +145,10 @@ export async function registerDeviceForPushDispatch(
       } catch {}
     }
 
-    const roadAlertPrefs = await loadRoadAlertPreferences();
+    const [roadAlertPrefs, notificationPrefs] = await Promise.all([
+      loadRoadAlertPreferences(),
+      loadNotificationPreferences(),
+    ]);
 
     const res = await fetch(CONFIG.sheet.scriptUrl, {
       method: 'POST',
@@ -142,6 +160,7 @@ export async function registerDeviceForPushDispatch(
         fullName: cleanName,
         contractType: profile.contractType,
         roadAlertPrefs,
+        notificationPrefs,
       }),
     });
 
@@ -195,6 +214,25 @@ function getScheduledTriggerMs(item: Notifications.NotificationRequest): number 
   return null;
 }
 
+export async function cancelAllTripReportNotifications(): Promise<void> {
+  if (Platform.OS === 'web') return;
+  try {
+    const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+    for (const item of scheduled) {
+      if (isTripReportNotification(item)) {
+        await Notifications.cancelScheduledNotificationAsync(item.identifier);
+      }
+    }
+  } catch {}
+}
+
+export async function cancelTomorrowDispatchNotification(): Promise<void> {
+  if (Platform.OS === 'web') return;
+  try {
+    await Notifications.cancelScheduledNotificationAsync(TOMORROW_DISPATCH_NOTIF_ID);
+  } catch {}
+}
+
 async function syncTripReportNotificationsInternal(
   assignments: GuideAssignment[],
   submittedReports: Record<string, SubmittedTripReportRecord>,
@@ -202,6 +240,12 @@ async function syncTripReportNotificationsInternal(
 ): Promise<void> {
   if (Platform.OS === 'web') return;
   try {
+    const prefs = await loadNotificationPreferences();
+    if (!prefs.tripReportReminders) {
+      await cancelAllTripReportNotifications();
+      return;
+    }
+
     const todayKey = osloDateKey(new Date());
     if (osloDateKey(targetDate) !== todayKey) return;
 
@@ -354,12 +398,16 @@ export async function scheduleTomorrowDispatchNotification(params: {
   notifyIfChangedAfterDispatch?: boolean;
 }): Promise<void> {
   try {
+    const prefs = await loadNotificationPreferences();
+    if (!prefs.eveningDispatch) {
+      await cancelTomorrowDispatchNotification();
+      return;
+    }
+
     // If server-side 18:30 push from Code.gs is registered, skip local 18:30 scheduling
     // so guides only receive the single fresh server-pushed notification.
     if (await isServerPushRegistered()) {
-      try {
-        await Notifications.cancelScheduledNotificationAsync(TOMORROW_DISPATCH_NOTIF_ID);
-      } catch {}
+      await cancelTomorrowDispatchNotification();
       return;
     }
 
