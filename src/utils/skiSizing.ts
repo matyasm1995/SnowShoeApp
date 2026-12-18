@@ -14,6 +14,10 @@ function roundToNearest5(val: number): number {
   return Math.round(val / 5) * 5;
 }
 
+function roundUpTo5(val: number): number {
+  return Math.ceil(val / 5) * 5;
+}
+
 /**
  * Parses guest height into centimeters from common formats:
  * "180", "180 cm", "1.80m", "1,80", "5'11", "5 ft 10 in"
@@ -75,8 +79,10 @@ export function parseWeightKg(raw: string): number | null {
 /**
  * Calculates Tromsø Outdoor beginner classic XC ski & pole lengths:
  * - Skis: Madshus Voss 3/4 steel-edge waxless (160–205 cm), sized ~guest height
- *   with a small ±5 cm camber adjustment when weight is notably above/below reference BMI.
- * - Poles: height × 0.80 (armpit height in snow), rounded to nearest 5 cm.
+ *   with a small ±5 cm camber adjustment when weight is notably above/below reference BMI,
+ *   always rounded UP to the next 5 cm step (e.g. 161 cm -> 165 cm).
+ * - Poles: height × 0.775, rounded to nearest 5 cm
+ *   (e.g. 165->130, 170->130, 172->135, 180->140, 185–187->145).
  */
 export function calculateClassicSkiSizing(
   heightRaw: string,
@@ -98,10 +104,10 @@ export function calculateClassicSkiSizing(
     }
   }
 
-  const skiCm = Math.max(MIN_SKI_CM, Math.min(MAX_SKI_CM, roundToNearest5(targetSki)));
+  const skiCm = Math.max(MIN_SKI_CM, Math.min(MAX_SKI_CM, roundUpTo5(targetSki)));
   const poleCm = Math.max(
     MIN_POLE_CM,
-    Math.min(MAX_POLE_CM, roundToNearest5(heightCm * 0.8))
+    Math.min(MAX_POLE_CM, roundToNearest5(heightCm * 0.775))
   );
 
   return {

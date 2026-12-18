@@ -1,8 +1,10 @@
 import { useRoute, type RouteProp } from '@react-navigation/native';
-import { useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Dimensions,
+  Keyboard,
   KeyboardAvoidingView,
   Linking,
   Modal,
@@ -65,6 +67,8 @@ import { calculateClassicSkiSizing } from '../utils/skiSizing';
 
 type RosterRouteParams = { companyTourId?: string; ts?: number } | undefined;
 
+const InputFocusContext = createContext<((input: TextInput | null) => void) | null>(null);
+
 function showFeedback(title: string, message: string) {
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
     window.alert(`${title}\n\n${message}`);
@@ -75,6 +79,69 @@ function showFeedback(title: string, message: string) {
 
 export function RosterScreen() {
   const route = useRoute<RouteProp<{ Roster: RosterRouteParams }, 'Roster'>>();
+  const scrollRef = useRef<ScrollView>(null);
+  const scrollOffsetRef = useRef(0);
+  const focusedInputRef = useRef<TextInput | null>(null);
+  const keyboardHeightRef = useRef(0);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  const scrollInputIntoView = useCallback((input: TextInput | null, kbHeight: number) => {
+    if (!input || Platform.OS === 'web' || kbHeight <= 0) return;
+    if (typeof input.measureInWindow !== 'function') return;
+    input.measureInWindow((_x, y, _width, height) => {
+      if (!Number.isFinite(y) || !Number.isFinite(height)) return;
+      const windowHeight = Dimensions.get('window').height;
+      const visibleBottom = windowHeight - kbHeight - 28;
+      const inputBottom = y + height;
+      if (inputBottom > visibleBottom) {
+        const delta = inputBottom - visibleBottom;
+        scrollRef.current?.scrollTo({
+          y: Math.max(0, scrollOffsetRef.current + delta),
+          animated: true,
+        });
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      const h = Math.max(0, Math.round(e.endCoordinates?.height ?? 0));
+      keyboardHeightRef.current = h;
+      setKeyboardHeight(h);
+      if (focusedInputRef.current && h > 0) {
+        setTimeout(() => {
+          scrollInputIntoView(focusedInputRef.current, h);
+        }, 80);
+      }
+    });
+
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      keyboardHeightRef.current = 0;
+      setKeyboardHeight(0);
+    });
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [scrollInputIntoView]);
+
+  const handleInputFocus = useCallback(
+    (input: TextInput | null) => {
+      focusedInputRef.current = input;
+      if (keyboardHeightRef.current > 0) {
+        setTimeout(() => {
+          scrollInputIntoView(input, keyboardHeightRef.current);
+        }, 60);
+      }
+    },
+    [scrollInputIntoView]
+  );
+
   const {
     profile,
     syncData,
@@ -450,15 +517,24 @@ export function RosterScreen() {
     roster.totalGuestsCount !== effectiveTour!.guestCount;
 
   return (
-    <KeyboardAvoidingView
-      style={sharedStyles.screen}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <ScrollView
+    <InputFocusContext.Provider value={handleInputFocus}>
+      <KeyboardAvoidingView
         style={sharedStyles.screen}
-        contentContainerStyle={styles.compactContent}
-        keyboardShouldPersistTaps="handled"
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
+        <ScrollView
+          ref={scrollRef}
+          style={sharedStyles.screen}
+          contentContainerStyle={[
+            styles.compactContent,
+            keyboardHeight > 0 && { paddingBottom: keyboardHeight + 72 },
+          ]}
+          onScroll={(e) => {
+            scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
+          }}
+          scrollEventThrottle={16}
+          keyboardShouldPersistTaps="handled"
+        >
         <View style={styles.dateBar}>
           <Pressable
             onPress={() => shiftDate(-1)}
@@ -1304,7 +1380,7 @@ export function RosterScreen() {
                             return (
                               <View key={`${guest.id}-m-${mIdx}`} style={styles.memberCard}>
                                 <View style={styles.memberTopRow}>
-                                  <TextInput
+                                  <MemberLabelInput
                                     value={member.label || ''}
                                     onChangeText={(lbl) =>
                                       roster.updateGuestMember(guest.id, mIdx, { label: lbl })
@@ -1312,9 +1388,6 @@ export function RosterScreen() {
                                     placeholder={
                                       mIdx === 0 ? 'Person 1 (Lead)' : `Person ${mIdx + 1}`
                                     }
-                                    placeholderTextColor={colors.textSecondary}
-                                    style={styles.memberLabelInput}
-                                    autoCorrect={false}
                                   />
                                   {isSkiTour && (mSkiDisp || mPoleDisp) ? (
                                     <Text style={styles.memberSkiPill}>
@@ -1534,11 +1607,37 @@ export function RosterScreen() {
         </View>
       </Modal>
 
-      <LefseAllergensModal
-        visible={showLefseModal}
-        onClose={() => setShowLefseModal(false)}
-      />
-    </KeyboardAvoidingView>
+        <LefseAllergensModal
+          visible={showLefseModal}
+          onClose={() => setShowLefseModal(false)}
+        />
+      </KeyboardAvoidingView>
+    </InputFocusContext.Provider>
+  );
+}
+
+function MemberLabelInput({
+  value,
+  onChangeText,
+  placeholder,
+}: {
+  value: string;
+  onChangeText: (value: string) => void;
+  placeholder: string;
+}) {
+  const inputRef = useRef<TextInput>(null);
+  const notifyFocus = useContext(InputFocusContext);
+  return (
+    <TextInput
+      ref={inputRef}
+      value={value}
+      onChangeText={onChangeText}
+      onFocus={() => notifyFocus?.(inputRef.current)}
+      placeholder={placeholder}
+      placeholderTextColor={colors.textSecondary}
+      style={styles.memberLabelInput}
+      autoCorrect={false}
+    />
   );
 }
 
@@ -1553,12 +1652,16 @@ function Field({
   onChangeText: (value: string) => void;
   placeholder: string;
 }) {
+  const inputRef = useRef<TextInput>(null);
+  const notifyFocus = useContext(InputFocusContext);
   return (
     <View style={styles.field}>
       <Text style={styles.fieldLabel}>{label}</Text>
       <TextInput
+        ref={inputRef}
         value={value}
         onChangeText={onChangeText}
+        onFocus={() => notifyFocus?.(inputRef.current)}
         placeholder={placeholder}
         placeholderTextColor={colors.textSecondary}
         style={styles.input}
@@ -1579,12 +1682,16 @@ function CompactField({
   onChangeText: (value: string) => void;
   placeholder: string;
 }) {
+  const inputRef = useRef<TextInput>(null);
+  const notifyFocus = useContext(InputFocusContext);
   return (
     <View style={styles.field}>
       <Text style={styles.compactFieldLabel}>{label}</Text>
       <TextInput
+        ref={inputRef}
         value={value}
         onChangeText={onChangeText}
+        onFocus={() => notifyFocus?.(inputRef.current)}
         placeholder={placeholder}
         placeholderTextColor={colors.textSecondary}
         style={styles.compactInput}
