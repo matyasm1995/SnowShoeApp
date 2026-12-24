@@ -3109,6 +3109,170 @@ function v2FetchAnchoredCommentsByRowCol(tabName) {
   return map;
 }
 
+function v2BuildStaffInitialsMap(values) {
+  var headerRow = (values && values[1]) || [];
+  var maxCol = Math.min(105, headerRow.length - 1);
+  var ignored = {
+    rc: true, off: true, of: true, ok: true, no: true, yes: true, wfa: true,
+    e: true, d: true, cl: true, up: true, wr: true, hr: true, am: true, pm: true,
+    sato: true, tbd: true, day: true, min: true, max: true, key: true,
+    hrs: true, new: true, old: true, all: true
+  };
+  var knownByFirstName = {
+    magne: "ma",
+    marta: "mt",
+    mohamed: "mm",
+    mohammed: "mm"
+  };
+  var map = {};
+  var firstNamesLower = {};
+  var fallbacks = {};
+
+  for (var c = 68; c <= maxCol; c++) {
+    var rawH = pushNormalizeHeader(headerRow[c]);
+    if (!rawH) continue;
+    var displayName = rawH
+      .replace(/\([^)]*\)/g, " ")
+      .replace(/\b\d+\s*%/g, " ")
+      .replace(/\b(?:rc|guiding|driver|drivers|guide|guides)\b/gi, " ")
+      .replace(/[,/]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!displayName) continue;
+
+    var firstWord = displayName.split(/[\s-]+/)[0] || "";
+    var firstLower = firstWord.toLowerCase();
+    if (firstLower.length >= 3) firstNamesLower[firstLower] = firstWord;
+
+    var code = null;
+    var pm = /\(([A-Za-zÆØÅæøå]{2,3})\)/.exec(rawH);
+    if (pm && pm[1] && !ignored[pm[1].toLowerCase()]) {
+      code = pm[1].toLowerCase();
+    }
+    if (!code && knownByFirstName[firstLower]) {
+      code = knownByFirstName[firstLower];
+    }
+    if (!code && values) {
+      var counts = {};
+      for (var r = 2; r < values.length; r++) {
+        var cell = String((values[r] && values[r][c]) || "").trim();
+        if (!/^[A-Za-zÆØÅæøå]{2}$/.test(cell)) continue;
+        var low = cell.toLowerCase();
+        if (ignored[low]) continue;
+        counts[low] = (counts[low] || 0) + 1;
+      }
+      var bestCode = null;
+      var bestCount = 0;
+      var ck = Object.keys(counts);
+      for (var ci = 0; ci < ck.length; ci++) {
+        if (counts[ck[ci]] > bestCount) {
+          bestCode = ck[ci];
+          bestCount = counts[ck[ci]];
+        }
+      }
+      if (bestCode) code = bestCode;
+    }
+
+    if (code) {
+      if (!map[code]) map[code] = firstWord || displayName;
+    } else if (firstLower.length >= 2) {
+      var k2 = firstLower.slice(0, 2);
+      if (!fallbacks[k2]) fallbacks[k2] = [];
+      if (fallbacks[k2].indexOf(firstWord) === -1) fallbacks[k2].push(firstWord);
+    }
+  }
+
+  var fk = Object.keys(fallbacks);
+  for (var fi = 0; fi < fk.length; fi++) {
+    if (!map[fk[fi]] && fallbacks[fk[fi]].length === 1) {
+      map[fk[fi]] = fallbacks[fk[fi]][0];
+    }
+  }
+  if (!map.ma) map.ma = "Magne";
+  if (!map.mt) map.mt = "Marta";
+  if (!map.mm) map.mm = "Mohammed";
+
+  return { map: map, firstNamesLower: firstNamesLower };
+}
+
+function v2ExtractCoGuidesForCell(guideText, myInitials, staffInfo, dayRoleContext) {
+  if (!guideText) return [];
+  var myLower = String(myInitials || "").trim().toLowerCase();
+  var staffMap = (staffInfo && staffInfo.map) || {};
+  var firstNamesLower = (staffInfo && staffInfo.firstNamesLower) || {};
+  var guidesOnDuty = (dayRoleContext && dayRoleContext.guidesOnDuty) || {};
+
+  var nonGuide = {
+    c2: true, c3: true, c4: true, caravelle: true, caravelles: true, carvelle: true, carvelles: true,
+    minibus: true, taxi: true, taxis: true, maxitaxi: true, maxi: true, bus: true, van: true, car: true, cars: true,
+    drive: true, drives: true, driver: true, drivers: true, driving: true, guide: true, guides: true,
+    up: true, down: true, pax: true, kai: true, prostneset: true, breivika: true, radisson: true, shop: true,
+    hg: true, hurtigruten: true, havila: true, ski: true, skis: true, xc: true, snowshoe: true, snowshoes: true,
+    fatbike: true, bike: true, bikes: true, hill: true, hike: true, coffee: true, trip: true, tour: true, charter: true,
+    gear: true, equipment: true, bag: true, bags: true, sled: true, guest: true, guests: true,
+    open: true, closed: true, yes: true, tbd: true, new: true, extra: true, group: true, private: true, vip: true,
+    hrs: true, hr: true, min: true, max: true, day: true, etc: true,
+    key: true, keys: true, box: true, map: true, kit: true, aid: true, tel: true, sms: true, pin: true, gps: true,
+    ice: true, wet: true, dry: true, hot: true, tea: true, cup: true, tag: true, hat: true, fee: true, pay: true,
+    and: true, for: true, the: true, but: true, not: true, per: true, via: true, from: true, with: true, or: true, of: true, if: true,
+    her: true, him: true, his: true, she: true, you: true, our: true, its: true, them: true, they: true,
+    all: true, any: true, out: true, off: true, now: true, too: true, yet: true, far: true, few: true, own: true, way: true, end: true,
+    are: true, was: true, has: true, had: true, did: true, can: true, get: true, got: true, let: true, put: true, set: true, run: true, see: true, use: true, try: true,
+    add: true, big: true, low: true, top: true, back: true, both: true, then: true, also: true, only: true, just: true, take: true
+  };
+  var lowerStop = {
+    to: true, he: true, in: true, no: true, at: true, on: true, as: true, is: true, by: true, an: true,
+    am: true, pm: true, so: true, do: true, go: true, up: true, my: true, we: true, me: true, be: true, if: true,
+    it: true, us: true, ok: true
+  };
+
+  var cleaned = String(guideText || "")
+    .replace(/\b\d{1,2}[:.]\d{2}\s*[-–]\s*\d{1,2}(?:[:.]\d{2})?\b/g, " ")
+    .replace(/\b\d{1,2}:\d{2}\b/g, " ")
+    .replace(/\bcarav?elle\s*#?\s*[234]\b/gi, " ")
+    .replace(/\bkai\s*(?:8|21)\b/gi, " ")
+    .replace(/\b\d+\s*pax\b/gi, " ");
+
+  var outsideParens = cleaned.replace(/\([^)]*\)/g, " ");
+  var outsideMap = {};
+  outsideParens.split(/[^A-Za-zÆØÅæøå]+/).forEach(function(t) {
+    if (t) outsideMap[t.toLowerCase()] = true;
+  });
+
+  var tokens = cleaned.split(/[^A-Za-zÆØÅæøå]+/).filter(function(t) { return t.length > 0; });
+  var myNameLower = staffMap[myLower] ? String(staffMap[myLower]).toLowerCase() : "";
+  var results = [];
+  var seen = {};
+
+  for (var i = 0; i < tokens.length; i++) {
+    var tok = tokens[i];
+    var low = tok.toLowerCase();
+    if (nonGuide[low]) continue;
+    var isAllLower = tok === low;
+    if (lowerStop[low] && isAllLower) continue;
+
+    var isKnownInitials = Boolean(staffMap[low] || guidesOnDuty[low]);
+    var isStaffName = Boolean(firstNamesLower[low]);
+    var isFallbackTwo = tok.length === 2 && !isAllLower && Boolean(outsideMap[low]);
+    if (!isKnownInitials && !isStaffName && !isFallbackTwo) continue;
+
+    if (low === myLower || (myNameLower && low === myNameLower)) continue;
+    if (seen[low]) continue;
+    seen[low] = true;
+
+    if (staffMap[low]) {
+      var niceName = staffMap[low];
+      if (myNameLower && niceName.toLowerCase() === myNameLower) continue;
+      results.push(niceName + " (" + tok + ")");
+    } else if (firstNamesLower[low]) {
+      results.push(firstNamesLower[low]);
+    } else {
+      results.push(tok);
+    }
+  }
+  return results;
+}
+
 function v2ExtractRichGuideDayState(values, notes, backgrounds, fontLines, commentsByRowCol, rowIdx, headerRow, subscriber) {
   var initials = String((subscriber && subscriber.initials) || "").trim();
   var row = values[rowIdx] || [];
@@ -3116,6 +3280,7 @@ function v2ExtractRichGuideDayState(values, notes, backgrounds, fontLines, comme
   var bgRow = (backgrounds && backgrounds[rowIdx]) || [];
   var fontLineRow = (fontLines && fontLines[rowIdx]) || [];
   var dayRoleContext = pushBuildDayRoleContext(headerRow, row, fontLineRow);
+  var staffInfo = v2BuildStaffInitialsMap(values);
 
   var tours = [];
   for (var c = 22; c < Math.min(66, headerRow.length); c++) {
@@ -3141,6 +3306,9 @@ function v2ExtractRichGuideDayState(values, notes, backgrounds, fontLines, comme
     if (!isGuideMatch && !isDriverMatch) continue;
 
     var isDriverOnly = !isGuideMatch && isDriverMatch;
+    var coGuides = isDriverOnly
+      ? []
+      : v2ExtractCoGuidesForCell(split.guideText, initials, staffInfo, dayRoleContext);
     var driverDir = isDriverOnly
       ? (split.driverDirections && split.driverDirections[initials.toLowerCase()]) || "both"
       : "";
@@ -3211,6 +3379,7 @@ function v2ExtractRichGuideDayState(values, notes, backgrounds, fontLines, comme
       startLabel: parsedTime ? parsedTime.startLabel : "",
       guestCount: guestCount,
       vehicle: vehicle,
+      coGuides: coGuides,
       statusColor: isCanceled ? "canceled" : bgStatus,
       isCanceled: isCanceled,
       isDriverOnly: isDriverOnly,
@@ -3648,6 +3817,17 @@ function v2BuildBriefingHighlights(guideState, env) {
   var hasCellNote = guideState.tours.some(function(t) {
     return (t.cellNote && t.cellNote.length > 0) || (t.comments && t.comments.length > 0);
   });
+  var firstCoGuides = [];
+  for (var cgIdx = 0; cgIdx < guideState.tours.length; cgIdx++) {
+    var tourCg = guideState.tours[cgIdx];
+    if (!tourCg.isDriverOnly && tourCg.coGuides && tourCg.coGuides.length > 0) {
+      firstCoGuides = tourCg.coGuides;
+      break;
+    }
+  }
+  if (firstCoGuides.length > 0) {
+    tags.push("With " + firstCoGuides.join(" + "));
+  }
   if (hasCellNote) tags.push("Trip Cell Note");
   return tags.slice(0, 4);
 }
@@ -3673,6 +3853,7 @@ function v2ComposeSmartRulesMorningBriefing(guideState, env, dateIso, subscriber
     if (guidedTours.length > 0) {
       var gList = guidedTours.map(function(t) {
         var s = t.tourName + (t.startLabel ? " at " + t.startLabel : "");
+        if (t.coGuides && t.coGuides.length > 0) s += " with " + t.coGuides.join(" & ");
         if (t.guestCount > 0) s += " (" + t.guestCount + " pax)";
         if (t.vehicle) s += " [" + t.vehicle + "]";
         return s;
@@ -3780,6 +3961,9 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
       cellNote: t.cellNote || "",
       cellComments: t.comments || []
     };
+    if (!t.isDriverOnly && t.coGuides && t.coGuides.length > 0) {
+      item.coGuides = t.coGuides;
+    }
     if (t.isDriverOnly) {
       item.drivingTask =
         t.driverDir === "up"
@@ -3819,6 +4003,7 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
     "- Sound warm, sharp, and human — never robotic or list-like. NEVER mention the date string, NEVER say 'on tour duty', NEVER read raw field names or raw millimeter decimals like '7.5 mm' (say 'steady rain', 'light snow showers', 'sleet', etc.).\n" +
     "- ALWAYS refer to the exact forecast location from weatherArea (e.g. 'Kvaløya summits' / 'Tverrfjellet & Rundfjellet', 'Malangen', or 'Tromsøya'). NEVER say 'Tromsøya' when weatherArea is Kvaløya or Malangen! If summitBreakdown is present and one summit is noticeably calmer/warmer than the other, you may briefly note that.\n" +
     "- CRITICAL: Clearly separate guided tours (role='guide') from driver-only duties (role='driver_only')! When role='driver_only', explicitly state they are ONLY driving (including direction like 'driving down' or 'driving up' from drivingTask) so it never sounds like they are guiding that trip.\n" +
+    "- CO-GUIDES RULE: If a guided tour has coGuides (other guides on the same trip), naturally mention who they are guiding with (e.g. 'with Luisa' or 'alongside Heli') so they immediately know it is a shared departure.\n" +
     "- Keep start times, guest counts, and vehicles exact (e.g. 'Caravelle 3/4'). Skip vehicle if 'unspecified' and skip guest count if 0.\n" +
     "- Give a vivid, useful weather picture: mention sky/clouds or snow/sleet/rain (from weather.sky), morning-to-afternoon temperature trend if it shifts noticeably (using morningTempC & afternoonTempC, rounded to whole °C), wind/gust feel, and what that means for snow/tracks/visibility.\n" +
     "- Clothing & gear rule: If hasOutdoorGuidedTour is false (e.g. Rental Center / base shift indoors or driver-only shift), NEVER tell the guide to wear or pack a jacket, waterproof shell, goggles, or outdoor clothing — just briefly note the weather outside as shop/customer context. If hasOutdoorGuidedTour is true, do NOT give clothing advice in normal winter weather; ONLY mention gear if there is rain/sleet/wet weather (precip > 0.5 mm above 0°C -> waterproof shell) or extra cold (<= -10°C or harsh wind chill -> goggles & extra warm gloves/layers).\n" +

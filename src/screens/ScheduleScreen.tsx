@@ -507,6 +507,7 @@ export function ScheduleScreen() {
             ? lyngenSummary
             : charlSummary;
 
+    const myInitLower = profile.initials.trim().toLowerCase();
     return composeLocalMorningBriefing({
       dateIso: dateKey,
       initials: profile.initials,
@@ -516,6 +517,9 @@ export function ScheduleScreen() {
         guestCount: a.guestCount,
         vehicle: a.vehicle,
         assignedGuides: a.assignedGuides,
+        coGuides: a.assignedGuides
+          .filter((g) => g.toLowerCase() !== myInitLower)
+          .map((g) => formatInitialWithName(g)),
         cellNote: a.cellNote,
         comments: a.commentsList.map((c) => c.content).filter(Boolean),
         isDriverOnly: a.role === 'driver',
@@ -545,6 +549,7 @@ export function ScheduleScreen() {
     guideDayNotes,
     bridgeSummary,
     avalanche,
+    formatInitialWithName,
   ]);
 
   return (
@@ -1214,15 +1219,36 @@ export function ScheduleScreen() {
 
             <Text style={styles.tourTitle}>{tour.tourName}</Text>
 
-            {isDriverOnly && tour.assignedGuides.length > 0 ? (
-              <Text style={styles.crewLine}>
-                Guide: {tour.assignedGuides.join('/')}
-              </Text>
-            ) : !isDriverOnly && tour.driverLabel ? (
-              <Text style={styles.crewLine}>
-                Driver: {tour.driverLabel}
-              </Text>
-            ) : null}
+            {(() => {
+              const myInitLower = profile.initials.trim().toLowerCase();
+              const coGuides = tour.assignedGuides.filter(
+                (g) => g.toLowerCase() !== myInitLower
+              );
+              if (isDriverOnly && tour.assignedGuides.length > 0) {
+                return (
+                  <Text style={styles.crewLine}>
+                    Guide:{' '}
+                    {tour.assignedGuides.map((g) => formatInitialWithName(g)).join(', ')}
+                  </Text>
+                );
+              }
+              if (!isDriverOnly && (coGuides.length > 0 || tour.driverLabel)) {
+                return (
+                  <View style={styles.myCrewCol}>
+                    {coGuides.length > 0 ? (
+                      <Text style={styles.crewLine}>
+                        {coGuides.length === 1 ? 'Co-guide: ' : 'Co-guides: '}
+                        {coGuides.map((g) => formatInitialWithName(g)).join(', ')}
+                      </Text>
+                    ) : null}
+                    {tour.driverLabel ? (
+                      <Text style={styles.crewLine}>Driver: {tour.driverLabel}</Text>
+                    ) : null}
+                  </View>
+                );
+              }
+              return null;
+            })()}
 
             <View style={styles.tourFooter}>
               <View style={styles.paxChip}>
@@ -2187,6 +2213,7 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   driverBadgeText: { color: colors.ice, fontSize: 9, fontWeight: '900' },
+  myCrewCol: { gap: 2 },
   crewLine: {
     color: colors.ice,
     fontSize: 12,

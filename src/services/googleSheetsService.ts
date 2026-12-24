@@ -1499,15 +1499,16 @@ const NON_GUIDE_TOKENS = new Set([
   'richard', 'vesteralen', 'polarlys', 'mein', 'schiff', 'fred', 'olsen',
   'ski', 'skis', 'xc', 'snowshoe', 'snowshoes', 'fatbike', 'bike', 'bikes', 'hill', 'hike', 'coffee', 'trip', 'tour', 'charter',
   'gear', 'equipment', 'bag', 'bags', 'sled', 'guest', 'guests', 'everyone', 'everybody', 'people',
-  'tverrfjellet', 'rundfjellet', 'malangen', 'charlottenlund', 'tove',
+  'tverrfjellet', 'rundfjellet', 'malangen', 'charlottenlund', 'tove', 'kvaloya', 'kvaløya', 'lyngen',
   'open', 'closed', 'yes', 'tbd', 'new', 'extra', 'group', 'private', 'vip',
   'one', 'two', 'three', 'four', 'five', 'six',
-  'hrs', 'hr', 'min', 'day', 'etc',
+  'hrs', 'hr', 'min', 'max', 'day', 'etc',
+  'key', 'keys', 'box', 'map', 'kit', 'aid', 'tel', 'sms', 'pin', 'gps', 'ice', 'wet', 'dry', 'hot', 'tea', 'cup', 'tag', 'hat', 'fee', 'pay', 'due', 'ask',
   'and', 'for', 'the', 'but', 'not', 'per', 'via', 'from', 'with', 'or', 'of', 'if',
   'her', 'him', 'his', 'she', 'you', 'our', 'its', 'them', 'they', 'who', 'how', 'why',
   'all', 'any', 'out', 'off', 'now', 'too', 'yet', 'far', 'few', 'own', 'way', 'end',
   'are', 'was', 'has', 'had', 'did', 'can', 'get', 'got', 'let', 'put', 'set', 'run', 'see', 'use', 'try',
-  'add', 'big', 'low', 'top', 'back', 'both', 'then', 'also', 'only', 'just',
+  'add', 'big', 'low', 'top', 'back', 'both', 'then', 'also', 'only', 'just', 'take',
 ]);
 
 // Common short English/Norwegian words: only ignored when all-lowercase in prose
@@ -1528,7 +1529,7 @@ const DIRECTION_NON_DRIVER_WORDS = new Set([
   'lay', 'top', 'way', 'far', 'all', 'not', 'and', 'for', 'the', 'but', 'now',
   'out', 'off', 'too', 'any', 'big', 'end', 'add', 'eat', 'use', 'mix', 'fix',
   'own', 'act', 'dry', 'tie', 'low', 'mid', 'sub', 'car', 'try', 'can', 'has', 'had',
-  'are', 'was', 'did', 'few', 'yet', 'who', 'how', 'why', 'day',
+  'are', 'was', 'did', 'few', 'yet', 'who', 'how', 'why', 'day', 'key', 'max', 'min',
   'pick', 'drop', 'meet', 'walk', 'head', 'come', 'take', 'wait', 'stay',
   'turn', 'move', 'step', 'look', 'slow', 'cool', 'warm', 'shut', 'hold',
   'pull', 'push', 'fall', 'calm', 'hand', 'send', 'back', 'both', 'half',
@@ -1551,7 +1552,8 @@ function extractStaffFirstNamesLower(headerRow: string[]): Set<string> {
 
 function extractAssignedGuidesFromCell(
   cellText: string,
-  staffFirstNamesLower: Set<string>
+  staffFirstNamesLower: Set<string>,
+  knownStaffInitials: Set<string> = new Set()
 ): string[] {
   const cleaned = cellText
     .replace(/\b\d{1,2}[:.]\d{2}\s*[-–]\s*\d{1,2}(?:[:.]\d{2})?\b/g, ' ')
@@ -1560,8 +1562,19 @@ function extractAssignedGuidesFromCell(
     .replace(/\bkai\s*(?:8|21)\b/gi, ' ')
     .replace(/\b\d+\s*pax\b/gi, ' ');
 
+  // Track which tokens appear outside parentheses so unknown prose inside "(take the key)"
+  // is never misclassified as a guide while real staff inside "(Kt joins)" still match.
+  const outsideParensText = cleaned.replace(/\([^)]*\)/g, ' ');
+  const outsideTokensLower = new Set(
+    outsideParensText
+      .split(/[^A-Za-zÆØÅæøå]+/)
+      .filter((t) => t.length > 0)
+      .map((t) => t.toLowerCase())
+  );
+
   const rawTokens = cleaned.split(/[^A-Za-zÆØÅæøå]+/).filter((t) => t.length > 0);
   const allShortTokens = rawTokens.length > 0 && rawTokens.every((t) => t.length <= 3);
+  const hasKnownStaffList = knownStaffInitials.size > 0;
   const found: string[] = [];
   const seen = new Set<string>();
 
@@ -1574,10 +1587,16 @@ function extractAssignedGuidesFromCell(
       continue;
     }
 
-    const isShortInitials = token.length >= 2 && token.length <= 3;
+    const isKnownInitials = knownStaffInitials.has(lower);
     const isStaffName = staffFirstNamesLower.has(lower);
+    // 3-letter words like "key" / "max" are NEVER accepted unless they match a real staff
+    // initial or staff first name (e.g. "Ana", "Ida"). Unknown 2-letter tokens are only
+    // accepted when capitalized outside parentheses (e.g. brand-new guide not yet in cols 68..105).
+    const isFallbackTwoLetter =
+      token.length === 2 &&
+      (!hasKnownStaffList || (!isAllLower && outsideTokensLower.has(lower)));
 
-    if ((isShortInitials || isStaffName) && !seen.has(lower)) {
+    if ((isKnownInitials || isStaffName || isFallbackTwoLetter) && !seen.has(lower)) {
       seen.add(lower);
       found.push(token);
     }
@@ -1588,9 +1607,11 @@ function extractAssignedGuidesFromCell(
 
 function extractDriverCandidatesFromGroup(
   groupRaw: string,
-  staffFirstNamesLower: Set<string>
+  staffFirstNamesLower: Set<string>,
+  knownStaffInitials: Set<string> = new Set()
 ): string[] {
   const rawTokens = groupRaw.split(/[^A-Za-zÆØÅæøå]+/).filter((t) => t.length > 0);
+  const hasKnownStaffList = knownStaffInitials.size > 0;
   const found: string[] = [];
   const seen = new Set<string>();
 
@@ -1599,9 +1620,11 @@ function extractDriverCandidatesFromGroup(
     if (NON_GUIDE_TOKENS.has(lower)) continue;
     if (token === lower && DIRECTION_NON_DRIVER_WORDS.has(lower)) continue;
 
-    const isShortInitials = token.length >= 2 && token.length <= 3;
+    const isKnownInitials = knownStaffInitials.has(lower);
     const isStaffName = staffFirstNamesLower.has(lower);
-    if ((isShortInitials || isStaffName) && !seen.has(lower)) {
+    const isFallbackTwoLetter =
+      token.length === 2 && (!hasKnownStaffList || token !== lower);
+    if ((isKnownInitials || isStaffName || isFallbackTwoLetter) && !seen.has(lower)) {
       seen.add(lower);
       found.push(token);
     }
@@ -1621,6 +1644,7 @@ export interface ParsedTourCellRoles {
 export interface TourRoleContext {
   guidesOnDutyTokens?: Set<string>;
   minibusDriverTokens?: Set<string>;
+  knownStaffInitials?: Set<string>;
 }
 
 const MINIBUS_NON_PERSON_WORDS = new Set([
@@ -1650,9 +1674,11 @@ function buildDayTourRoleContext(
 ): TourRoleContext {
   const headerRow = matrix[1] || [];
   const row = matrix[targetRowIdx] || [];
+  const rentalColIdx = findRentalCenterColIndex(headerRow);
   const guidesOnDutyColIdx = findGuidesOnDutyColIndex(headerRow);
   const minibusDriversColIdx = findMinibusDriversColIndex(headerRow);
 
+  const rentalRaw = (row[rentalColIdx] || '').toString().trim();
   const guidesRaw = (row[guidesOnDutyColIdx] || '').toString().trim();
   const minibusStrike =
     minibusDriversColIdx !== -1 &&
@@ -1663,10 +1689,16 @@ function buildDayTourRoleContext(
       : '';
 
   const staffInitialsMap = buildStaffInitialsMap(matrix);
+  const knownStaffInitials = new Set<string>(Object.keys(staffInitialsMap));
+  for (const tok of extractCleanDutyTokens(rentalRaw)) {
+    if (tok.length <= 3) knownStaffInitials.add(tok);
+  }
+
   const guidesOnDutyTokens = new Set<string>();
 
   for (const tok of extractCleanDutyTokens(guidesRaw)) {
     guidesOnDutyTokens.add(tok);
+    if (tok.length <= 3) knownStaffInitials.add(tok);
     const mapped = staffInitialsMap[tok];
     if (mapped && !mapped.includes('/')) {
       for (const word of mapped.split(/[^A-Za-zÆØÅæøå]+/)) {
@@ -1678,6 +1710,7 @@ function buildDayTourRoleContext(
 
   const minibusDriverTokens = new Set<string>();
   for (const tok of extractCleanDutyTokens(minibusRaw)) {
+    if (tok.length <= 3) knownStaffInitials.add(tok);
     if (!guidesOnDutyTokens.has(tok)) {
       minibusDriverTokens.add(tok);
     }
@@ -1700,7 +1733,7 @@ function buildDayTourRoleContext(
     }
   }
 
-  return { guidesOnDutyTokens, minibusDriverTokens };
+  return { guidesOnDutyTokens, minibusDriverTokens, knownStaffInitials };
 }
 
 const RIDES_WITH_DRIVER_REGEX =
@@ -1729,6 +1762,7 @@ export function parseTourCellRoles(
 
   const guidesOnDutyTokens = roleContext?.guidesOnDutyTokens ?? new Set<string>();
   const minibusDriverTokens = roleContext?.minibusDriverTokens ?? new Set<string>();
+  const knownStaffInitials = roleContext?.knownStaffInitials ?? new Set<string>();
   const knownNamesLower = new Set<string>(staffFirstNamesLower);
   for (const t of minibusDriverTokens) knownNamesLower.add(t);
 
@@ -1770,7 +1804,8 @@ export function parseTourCellRoles(
     ) => {
       const candidateDrivers = extractDriverCandidatesFromGroup(
         driverRaw || '',
-        knownNamesLower
+        knownNamesLower,
+        knownStaffInitials
       );
       if (candidateDrivers.length === 0) {
         return fullMatch;
@@ -1796,7 +1831,8 @@ export function parseTourCellRoles(
     ) => {
       const candidateDrivers = extractDriverCandidatesFromGroup(
         groupRaw,
-        knownNamesLower
+        knownNamesLower,
+        knownStaffInitials
       );
       if (candidateDrivers.length === 0) {
         // Not a person (e.g. "minibus driver", "taxi down", "pick up") — keep original text
@@ -1821,8 +1857,9 @@ export function parseTourCellRoles(
         if (NON_GUIDE_TOKENS.has(lower) || MINIBUS_NON_PERSON_WORDS.has(lower)) continue;
         if (token === lower && DIRECTION_NON_DRIVER_WORDS.has(lower)) continue;
         const isKnown =
-          (token.length >= 2 && token.length <= 3) ||
+          knownStaffInitials.has(lower) ||
           knownNamesLower.has(lower) ||
+          (token.length === 2 && token !== lower) ||
           (token.length >= 3 && token[0] !== token[0]!.toLowerCase());
         if (isKnown) {
           candidates.push(token);
@@ -1833,7 +1870,8 @@ export function parseTourCellRoles(
       const textWithoutMatch =
         fullStr.slice(0, matchOffset) + ' ' + fullStr.slice(matchOffset + fullMatch.length);
       const otherGuidesPresent =
-        extractAssignedGuidesFromCell(textWithoutMatch, knownNamesLower).length > 0;
+        extractAssignedGuidesFromCell(textWithoutMatch, knownNamesLower, knownStaffInitials)
+          .length > 0;
 
       const allEligibleDrivers = candidates.every((c) => {
         const lower = c.toLowerCase();
@@ -1855,7 +1893,11 @@ export function parseTourCellRoles(
   let finalGuideText = guideText;
   let finalDrivers = drivers;
   let finalDriverLabelChunks = driverLabelChunks;
-  let guides = extractAssignedGuidesFromCell(finalGuideText, knownNamesLower);
+  let guides = extractAssignedGuidesFromCell(
+    finalGuideText,
+    knownNamesLower,
+    knownStaffInitials
+  );
 
   // Step 4: If someone in today's Minibus drivers column (and not in Guides on duty)
   // appears alongside at least one guide (e.g. "Ls, Magne" or "Ls + Ma"), treat them as Driver.

@@ -14,6 +14,7 @@ export interface LocalBriefingTourInput {
   guestCount: number;
   vehicle: string | null;
   assignedGuides: string[];
+  coGuides?: string[];
   cellNote: string | null;
   comments: string[];
   isDriverOnly?: boolean;
@@ -49,24 +50,36 @@ export function composeLocalMorningBriefing(
 
   if (input.tours.length > 0) {
     const first = input.tours[0]!;
+    const myInitLower = input.initials.trim().toLowerCase();
+    const resolveCoGuides = (t: LocalBriefingTourInput): string[] => {
+      if (t.coGuides && t.coGuides.length > 0) return t.coGuides;
+      return t.assignedGuides.filter((g) => g.toLowerCase() !== myInitLower);
+    };
+    const firstCoGuides = !first.isDriverOnly ? resolveCoGuides(first) : [];
     const timePart = first.startTimeLabel ? ` at ${first.startTimeLabel}` : '';
-    const paxPart = first.guestCount > 0 ? ` with ${first.guestCount} guests` : '';
-    const vehPart = first.vehicle ? ` (${first.vehicle})` : '';
+    const coGuidePart = firstCoGuides.length > 0 ? ` with ${firstCoGuides.join(' & ')}` : '';
+    const paxPart = first.guestCount > 0 ? ` (${first.guestCount} guests)` : '';
+    const vehPart = first.vehicle ? ` [${first.vehicle}]` : '';
     const roleVerb = first.isDriverOnly ? 'driving for' : 'guiding';
 
     if (input.tours.length === 1) {
-      sentences.push(`You're ${roleVerb} ${first.tourName}${timePart}${paxPart}${vehPart}.`);
+      sentences.push(`You're ${roleVerb} ${first.tourName}${timePart}${coGuidePart}${paxPart}${vehPart}.`);
     } else {
       const others = input.tours
         .slice(1)
-        .map((t) => `${t.tourName}${t.startTimeLabel ? ` ${t.startTimeLabel}` : ''}`)
+        .map((t) => {
+          const cg = !t.isDriverOnly ? resolveCoGuides(t) : [];
+          return `${t.tourName}${t.startTimeLabel ? ` ${t.startTimeLabel}` : ''}${cg.length > 0 ? ` with ${cg.join(' & ')}` : ''}`;
+        })
         .join(', ');
       sentences.push(
-        `You have ${input.tours.length} trips today: ${first.tourName}${timePart}${paxPart}${vehPart}, plus ${others}.`
+        `You have ${input.tours.length} trips today: ${first.tourName}${timePart}${coGuidePart}${paxPart}${vehPart}, plus ${others}.`
       );
     }
 
-    if (first.assignedGuides.length > 1) {
+    if (firstCoGuides.length > 0) {
+      highlights.push(`With ${firstCoGuides.join(' + ')}`);
+    } else if (first.assignedGuides.length > 1) {
       highlights.push(`Double Guide (${first.assignedGuides.join(' + ')})`);
     }
   } else if (input.isBaseDuty) {
