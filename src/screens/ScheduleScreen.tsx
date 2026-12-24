@@ -482,6 +482,25 @@ export function ScheduleScreen() {
     navigation.navigate('TourOverview');
   };
 
+  const findMyAssignmentIndexForCompanyTour = useCallback(
+    (ct: CompanyDayTour): number => {
+      if (!ct.isMine || assignments.length === 0) return -1;
+      const exactIdx = assignments.findIndex(
+        (a) =>
+          a.sheetColumnHeader === ct.sheetColumnHeader &&
+          a.tourName === ct.tourName &&
+          (a.startTimeLabel ?? '') === (ct.startTimeLabel ?? '')
+      );
+      if (exactIdx >= 0) return exactIdx;
+      return assignments.findIndex(
+        (a) =>
+          a.tourName === ct.tourName &&
+          (a.startTimeLabel ?? '') === (ct.startTimeLabel ?? '')
+      );
+    },
+    [assignments]
+  );
+
   const openManualRoute = (route: ActivityRoute) => {
     selectManualRoute(route.id);
     navigation.navigate('TourOverview');
@@ -874,10 +893,14 @@ export function ScheduleScreen() {
           ) : (
             companyOps.tours.map((ct) => {
               const statusBadge = getStatusBadge(ct.statusColor);
+              const myAssignmentIdx = findMyAssignmentIndexForCompanyTour(ct);
+              const canOpenOwnTour = myAssignmentIdx >= 0;
               return (
                 <Pressable
                   key={ct.id}
-                  onPress={() => setInspectedCompanyTour(ct)}
+                  onPress={() =>
+                    canOpenOwnTour ? openTour(myAssignmentIdx) : setInspectedCompanyTour(ct)
+                  }
                   style={({ pressed }) => [
                     styles.tourCard,
                     ct.isMine &&
@@ -1004,7 +1027,9 @@ export function ScheduleScreen() {
                     {ct.commentsList.length > 0 || ct.cellNote ? (
                       <MessageSquare color={colors.ice} size={15} />
                     ) : null}
-                    <Text style={styles.openHint}>Details →</Text>
+                    <Text style={styles.openHint}>
+                      {canOpenOwnTour ? 'Briefing →' : 'Details →'}
+                    </Text>
                   </View>
                 </Pressable>
               );
