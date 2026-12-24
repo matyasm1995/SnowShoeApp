@@ -1,0 +1,135 @@
+name: Deploy Google Apps Script (Code.gs)
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: 'Branch to deploy Code.gs from'
+        type: choice
+        required: true
+        default: 'v2.0'
+        options:
+          - v2.0
+          - main
+      deploy_webapp:
+        description: 'Update live Web App deployment in-place (keeps same scriptUrl)'
+        type: boolean
+        required: true
+        default: true
+      description:
+        description: 'Deployment description (leave blank to use latest commit message)'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-gas
+  cancel-in-progress: false
+
+jobs:
+  deploy-gas:
+    name: Push & Deploy Code.gs (${{ inputs.branch }})
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Verify Apps Script secrets
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          APPS_SCRIPT_ID: ${{ secrets.APPS_SCRIPT_ID }}
+        run: |
+          if [ -z "$CLASPRC_JSON" ]; then
+            echo "::error::Missing CLASPRC_JSON secret. Run 'npx @google/clasp@2.4.2 login' on a computer and paste ~/.clasprc.json into GitHub Secrets."
+            exit 1
+          fi
+          if [ -z "$APPS_SCRIPT_ID" ]; then
+            echo "::error::Missing APPS_SCRIPT_ID secret. Copy Script ID from Apps Script -> Project Settings into GitHub Secrets."
+            exit 1
+          fi
+
+      - name: Checkout repository (${{ inputs.branch }})
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate Code.gs syntax
+        run: |
+          node -e 'new Function(require("fs").readFileSync("Code.gs", "utf8")); console.log("Code.gs syntax OK");'
+
+      - name: Install Google clasp CLI
+        run: npm install -g @google/clasp@2.4.2
+
+      - name: Configure clasp credentials and project
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          APPS_SCRIPT_ID: ${{ secrets.APPS_SCRIPT_ID }}
+        run: |
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          chmod 600 "$HOME/.clasprc.json"
+          node -e 'JSON.parse(require("fs").readFileSync(process.env.HOME + "/.clasprc.json", "utf8")); console.log("clasprc JSON OK");'
+          mkdir -p gas-dist
+          node -e '
+            const fs = require("fs");
+            fs.writeFileSync(".clasp.json", JSON.stringify({
+              scriptId: process.env.APPS_SCRIPT_ID.trim(),
+              rootDir: "gas-dist"
+            }, null, 2));
+          '
+
+      - name: Pull live manifest (preserves appsscript.json and Drive service)
+        run: |
+          clasp pull
+          ls -la gas-dist
+          if [ ! -f gas-dist/appsscript.json ]; then
+            echo "::error::appsscript.json was not pulled from Apps Script. Aborting so remote manifest is not overwritten."
+            exit 1
+          fi
+
+      - name: Copy updated Code.gs and push to Apps Script
+        run: |
+          if [ -f gas-dist/Code.gs ]; then
+            cp Code.gs gas-dist/Code.gs
+          else
+            cp Code.gs gas-dist/Code.js
+          fi
+          clasp push --force
+
+      - name: Update live Web App deployment in-place
+        if: ${{ inputs.deploy_webapp }}
+        env:
+          SECRET_DEPLOY_ID: ${{ secrets.APPS_SCRIPT_DEPLOYMENT_ID }}
+          INPUT_DESC: ${{ inputs.description }}
+        run: |
+          DEPLOY_ID="$SECRET_DEPLOY_ID"
+          if [ -z "$DEPLOY_ID" ]; then
+            DEPLOY_ID="$(node -e '
+              const cfg = require("fs").readFileSync("src/config.ts", "utf8");
+              const m = /script\.google\.com\/macros\/s\/([^/]+)\/exec/.exec(cfg);
+              if (m && m[1]) process.stdout.write(m[1]);
+            ')"
+          fi
+          if [ -z "$DEPLOY_ID" ]; then
+            echo "::error::Could not determine Deployment ID. Set APPS_SCRIPT_DEPLOYMENT_ID secret."
+            clasp deployments
+            exit 1
+          fi
+
+          DEPLOY_DESC="$INPUT_DESC"
+          if [ -z "$DEPLOY_DESC" ]; then
+            DEPLOY_DESC="$(git log -1 --pretty=%s)"
+          fi
+
+          echo "Updating live Web App deployment in-place: $DEPLOY_DESC"
+          clasp deploy --deploymentId "$DEPLOY_ID" --description "$DEPLOY_DESC"
+          echo "Done! Web App URL remains unchanged."
+
+      - name: Clean up temporary clasp credentials
+        if: always()
+        run: rm -f "$HOME/.clasprc.json" .clasp.json && rm -rf gas-dist

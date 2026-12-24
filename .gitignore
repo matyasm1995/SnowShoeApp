@@ -22,3 +22,6 @@ TODO.md
 .antigravityignore
 google-services.json
 pnpm-workspace.yaml
+.clasp.json
+.clasprc.json
+gas-dist/
