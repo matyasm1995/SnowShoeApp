@@ -1120,12 +1120,16 @@ export function ScheduleScreen() {
             ) : null}
           </View>
         </View>
-      ) : dutyStatus.alsoRentalCenter ? (
+      ) : dutyStatus.isGuideSupervisor || dutyStatus.alsoRentalCenter ? (
         <View style={[styles.dutyCard, styles.dutyCardBase]}>
           <Briefcase color={colors.warning} size={20} />
           <View style={styles.dutyTextCol}>
             <Text style={[styles.dutyTitle, { color: colors.warning }]}>
-              Also Scheduled: Rental Center
+              {dutyStatus.isGuideSupervisor && dutyStatus.alsoRentalCenter
+                ? 'Guide Supervisor (GS) + Rental Center'
+                : dutyStatus.isGuideSupervisor
+                  ? 'Guide Supervisor (GS)'
+                  : 'Also Scheduled: Rental Center'}
             </Text>
             <Text style={styles.dutyDetail}>{dutyStatus.detail}</Text>
           </View>

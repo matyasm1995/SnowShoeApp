@@ -1479,6 +1479,18 @@ function pushSplitDriverClause(cellText, roleContext) {
   };
 }
 
+function pushCellMarksGuideSupervisor(rawGuidesCell, initials) {
+  var text = String(rawGuidesCell || "").trim();
+  var init = String(initials || "").trim();
+  if (!text || !init) return false;
+  var escaped = init.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  var re = new RegExp(
+    "(?:^|[^A-Za-zÆØÅæøå])" + escaped + "(?:\\s*\\([^)]*\\))*\\s*\\([^)]*\\bgs\\b[^)]*\\)",
+    "i"
+  );
+  return re.test(text);
+}
+
 function pushBuildNotificationForGuide(headerRow, row, fontLineRow, subscriber, dayLabel, syncedClock, values) {
   var initials = String(subscriber.initials || "").trim();
   var dayRoleContext = pushBuildDayRoleContext(headerRow, row, fontLineRow);
@@ -1562,7 +1574,7 @@ function pushBuildNotificationForGuide(headerRow, row, fontLineRow, subscriber, 
 
   tours.sort(function(a, b) { return a.startMinutes - b.startMinutes; });
 
-  // Check Rental Center (Col C) and Guides on Duty (Col AP)
+  // Check Rental Center (Col C) and Guides on Duty (Col AO)
   var rentalCol = PUSH_RENTAL_COL;
   for (var rc = 0; rc <= Math.min(10, headerRow.length - 1); rc++) {
     var rh = pushNormalizeHeader(headerRow[rc]).toLowerCase();
@@ -1581,32 +1593,50 @@ function pushBuildNotificationForGuide(headerRow, row, fontLineRow, subscriber, 
 
   var rawRental = String(row[rentalCol] || "").trim();
   var rawGuides = String(row[guidesCol] || "").trim();
+  var guidesStrike =
+    String((fontLineRow && fontLineRow[guidesCol]) || "").toLowerCase().indexOf("line-through") !== -1;
   var inRental = pushCellContainsInitials(rawRental, initials);
-  var inGuides = pushCellContainsInitials(rawGuides, initials);
+  var inGuides = !guidesStrike && pushCellContainsInitials(rawGuides, initials);
+  var isGuideSupervisor = !guidesStrike && pushCellMarksGuideSupervisor(rawGuides, initials);
 
-  var title = "Tomorrow's Schedule (" + dayLabel + ")";
+  var title = isGuideSupervisor
+    ? "Tomorrow's Schedule · Guide Supervisor (" + dayLabel + ")"
+    : "Tomorrow's Schedule (" + dayLabel + ")";
   var body = "";
 
   if (tours.length > 0) {
-    var summaries = tours.map(function(t) {
+    var summaries = [];
+    if (isGuideSupervisor) summaries.push("Guide Supervisor (GS)");
+    for (var ti = 0; ti < tours.length; ti++) {
+      var t = tours[ti];
       var timePrefix = t.startLabel ? t.startLabel + " " : "";
       var roleSuffix = t.isDriverOnly
         ? (t.driverDir === "up" ? " [Drive up]" : t.driverDir === "down" ? " [Drive down]" : " [Driver]")
         : "";
       var paxSuffix = t.guestCount > 0 ? " (" + t.guestCount + " pax)" : "";
-      return timePrefix + t.tourName + roleSuffix + paxSuffix;
-    });
+      summaries.push(timePrefix + t.tourName + roleSuffix + paxSuffix);
+    }
     if (inRental) summaries.push("Rental Center");
     body = summaries.join(" · ");
   } else if (inRental && inGuides) {
-    title = "Tomorrow: Rental Center + Guiding (" + dayLabel + ")";
-    body = 'Listed in Rental Center ("' + rawRental + '") and Guides on Duty.';
+    title = isGuideSupervisor
+      ? "Tomorrow: Guide Supervisor + RC (" + dayLabel + ")"
+      : "Tomorrow: Rental Center + Guiding (" + dayLabel + ")";
+    body = (isGuideSupervisor ? "You are Guide Supervisor (GS) tomorrow. " : "") +
+      'Listed in Rental Center ("' + rawRental + '") and Guides on Duty.';
   } else if (inRental) {
-    title = "Tomorrow: Rental Center (" + dayLabel + ")";
-    body = 'Listed in Rental Center (Col C): "' + rawRental + '".';
+    title = isGuideSupervisor
+      ? "Tomorrow: Guide Supervisor + RC (" + dayLabel + ")"
+      : "Tomorrow: Rental Center (" + dayLabel + ")";
+    body = (isGuideSupervisor ? "You are Guide Supervisor (GS) tomorrow. " : "") +
+      'Listed in Rental Center (Col C): "' + rawRental + '".';
   } else if (inGuides) {
-    title = "Tomorrow: Guiding — No Tour Assigned (" + dayLabel + ")";
-    body = "Listed in Guides on Duty (Col AP), with no tour assigned yet.";
+    title = isGuideSupervisor
+      ? "Tomorrow: Guide Supervisor (" + dayLabel + ")"
+      : "Tomorrow: Guiding — No Tour Assigned (" + dayLabel + ")";
+    body = isGuideSupervisor
+      ? "You are Guide Supervisor (GS) tomorrow (no tour assigned yet)."
+      : "Listed in Guides on Duty, with no tour assigned yet.";
   } else {
     var staffCol = pushFindStaffCol(headerRow, subscriber, values);
     var isPartTime = subscriber.contractType === "part-time";

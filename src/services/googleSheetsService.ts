@@ -105,6 +105,7 @@ export interface DutyStatus {
   detail: string;
   alsoRentalCenter?: boolean;
   rentalCenterNote?: string;
+  isGuideSupervisor?: boolean;
 }
 
 export interface UpcomingDayOff {
@@ -1352,6 +1353,21 @@ export function parseGuideDayNotes(
   return { text, cellNote, commentsList };
 }
 
+export function cellMarksGuideSupervisor(
+  rawGuidesCell: string,
+  initials: string
+): boolean {
+  const text = String(rawGuidesCell || '').trim();
+  const init = String(initials || '').trim();
+  if (!text || !init) return false;
+  const escaped = init.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(
+    `(?:^|[^A-Za-zÆØÅæøå])${escaped}(?:\\s*\\([^)]*\\))*\\s*\\([^)]*\\bgs\\b[^)]*\\)`,
+    'i'
+  );
+  return re.test(text);
+}
+
 export function calculateDutyStatus(
   matrix: string[][],
   targetRowIdx: number,
@@ -1377,6 +1393,8 @@ export function calculateDutyStatus(
 
   const inRentalCenter = hasMatrix && cellContainsGuideInitials(rawRentalCell, profile.initials);
   const inGuidesOnDuty = hasMatrix && cellContainsGuideInitials(rawGuidesCell, profile.initials);
+  const isGuideSupervisor =
+    hasMatrix && cellMarksGuideSupervisor(rawGuidesCell, profile.initials);
   const inMinibusDrivers =
     hasMatrix && rawDriversCell.length > 0 && cellContainsGuideInitials(rawDriversCell, profile.initials);
 
@@ -1385,15 +1403,21 @@ export function calculateDutyStatus(
       return {
         type: 'tour',
         title: `${assignmentsCount} Tour${assignmentsCount > 1 ? 's' : ''} + Rental Center`,
-        detail: `Also listed in Rental Center (Col C): "${rawRentalCell}".`,
+        detail: isGuideSupervisor
+          ? `Guide Supervisor (GS) · Also listed in Rental Center (Col C): "${rawRentalCell}".`
+          : `Also listed in Rental Center (Col C): "${rawRentalCell}".`,
         alsoRentalCenter: true,
         rentalCenterNote: rawRentalCell,
+        isGuideSupervisor,
       };
     }
     return {
       type: 'tour',
       title: `${assignmentsCount} Tour${assignmentsCount > 1 ? 's' : ''} Assigned`,
-      detail: 'Scheduled in field operations today.',
+      detail: isGuideSupervisor
+        ? 'Stepping in as Guide Supervisor (GS) in Guides on Duty.'
+        : 'Scheduled in field operations today.',
+      isGuideSupervisor,
     };
   }
 
@@ -1412,32 +1436,41 @@ export function calculateDutyStatus(
     };
   }
 
-  // 0-tour days: check Column C (Rental Center), Column AP (Guides on Duty), and Minibus Drivers first
+  // 0-tour days: check Column C (Rental Center), Guides on Duty, and Minibus Drivers first
   if (inRentalCenter && inGuidesOnDuty) {
     return {
       type: 'base',
-      title: 'Rental Center + Guiding (No Tour)',
-      detail: `Listed in Rental Center ("${rawRentalCell}") and Guides on Duty — no tour assigned yet.`,
+      title: isGuideSupervisor ? 'Guide Supervisor + RC' : 'Rental Center + Guiding (No Tour)',
+      detail: isGuideSupervisor
+        ? `Guide Supervisor (GS) · Listed in Rental Center ("${rawRentalCell}") and Guides on Duty.`
+        : `Listed in Rental Center ("${rawRentalCell}") and Guides on Duty — no tour assigned yet.`,
       alsoRentalCenter: true,
       rentalCenterNote: rawRentalCell,
+      isGuideSupervisor,
     };
   }
 
   if (inRentalCenter) {
     return {
       type: 'base',
-      title: 'Rental Center',
-      detail: `Listed in Rental Center (Col C): "${rawRentalCell}".`,
+      title: isGuideSupervisor ? 'Guide Supervisor + RC' : 'Rental Center',
+      detail: isGuideSupervisor
+        ? `Guide Supervisor (GS) · Listed in Rental Center (Col C): "${rawRentalCell}".`
+        : `Listed in Rental Center (Col C): "${rawRentalCell}".`,
       alsoRentalCenter: true,
       rentalCenterNote: rawRentalCell,
+      isGuideSupervisor,
     };
   }
 
   if (inGuidesOnDuty) {
     return {
       type: 'base',
-      title: 'Guiding — No Tour Assigned',
-      detail: 'Listed in Guides on Duty (Col AP), with no tour assigned yet.',
+      title: isGuideSupervisor ? 'Guide Supervisor (GS)' : 'Guiding — No Tour Assigned',
+      detail: isGuideSupervisor
+        ? 'Stepping in as Guide Supervisor (GS) — no tour assigned yet.'
+        : 'Listed in Guides on Duty, with no tour assigned yet.',
+      isGuideSupervisor,
     };
   }
 

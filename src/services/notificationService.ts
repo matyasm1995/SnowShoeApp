@@ -378,6 +378,7 @@ function buildTomorrowDispatchFingerprint(params: {
   tomorrowAssignments: GuideAssignment[];
   tomorrowDuty: DutyStatus;
 }): string {
+  const gsFlag = params.tomorrowDuty.isGuideSupervisor ? '1' : '0';
   if (params.tomorrowAssignments.length > 0) {
     const toursSig = params.tomorrowAssignments
       .map(
@@ -385,9 +386,9 @@ function buildTomorrowDispatchFingerprint(params: {
           `${t.tourName}|${t.role}|${t.startTimeLabel ?? ''}|${t.endTimeLabel ?? ''}|${t.guestCount}|${t.vehicle ?? ''}|${t.meetingPoint ?? ''}`
       )
       .join(';');
-    return `tours:${toursSig}|rc:${params.tomorrowDuty.alsoRentalCenter ? '1' : '0'}`;
+    return `tours:${toursSig}|rc:${params.tomorrowDuty.alsoRentalCenter ? '1' : '0'}|gs:${gsFlag}`;
   }
-  return `duty:${params.tomorrowDuty.type}|${params.tomorrowDuty.title}`;
+  return `duty:${params.tomorrowDuty.type}|${params.tomorrowDuty.title}|gs:${gsFlag}`;
 }
 
 export async function scheduleTomorrowDispatchNotification(params: {
@@ -423,16 +424,21 @@ export async function scheduleTomorrowDispatchNotification(params: {
       month: 'short',
     });
 
-    let title = `Tomorrow's Schedule (${dayName})`;
+    const isGS = Boolean(params.tomorrowDuty.isGuideSupervisor);
+    let title = isGS
+      ? `Tomorrow's Schedule · Guide Supervisor (${dayName})`
+      : `Tomorrow's Schedule (${dayName})`;
     let body = '';
 
     if (params.tomorrowAssignments.length > 0) {
-      const tourSummaries = params.tomorrowAssignments.map((t) => {
+      const tourSummaries: string[] = [];
+      if (isGS) tourSummaries.push('Guide Supervisor (GS)');
+      for (const t of params.tomorrowAssignments) {
         const time = t.startTimeLabel ? `${t.startTimeLabel} ` : '';
         const roleTag = t.role === 'driver' ? ' [Driver]' : '';
         const pax = t.guestCount > 0 ? ` (${t.guestCount} pax)` : '';
-        return `${time}${t.tourName}${roleTag}${pax}`;
-      });
+        tourSummaries.push(`${time}${t.tourName}${roleTag}${pax}`);
+      }
       if (params.tomorrowDuty.alsoRentalCenter) {
         tourSummaries.push('Rental Center');
       }
