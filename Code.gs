@@ -222,6 +222,9 @@ function doGet(e) {
     if (action === "morningBriefing") {
       return handleGetMorningBriefing(params);
     }
+    if (action === "fullSeason") {
+      return handleGetFullSeason(params);
+    }
 
     var isCompactV2 = String(params.v || "") === "2";
     var isLite = isCompactV2 && String(params.lite || "") === "1";
@@ -5495,7 +5498,118 @@ function testVegvesenRoadStatusNow() {
   Logger.log("Saved guide road alert preferences:\n" + JSON.stringify(allPrefs, null, 2));
 }
 
+/**
+ * Fast full-season schedule endpoint for the desktop /stats dashboard.
+ * Returns all rows of the selected tab (up to 400 rows) in compact v2 sparse format
+ * (values, backgrounds, strikethrough only — skipping slow comments and notes).
+ * Supports optional ?tab=<sheetName> and ?force=1.
+ */
+function handleGetFullSeason(params) {
+  var FULL_SEASON_MAX_ROWS = 400;
+  var FULL_SEASON_CACHE_TTL_SEC = 120;
 
+  var requestedTab = String((params && params.tab) || "").trim();
+  var forceRefresh = String((params && params.force) || "") === "1";
+  var cacheKey = "full_season_v1_" + computeMd5Hex(requestedTab || "__first__").substring(0, 12);
 
+  if (!forceRefresh) {
+    var cached = getChunkedScriptCache(cacheKey);
+    if (cached) {
+      var cachedJson = readChunkedScriptCachePayload(cacheKey, cached.meta, cached.cache);
+      if (cachedJson) {
+        return ContentService
+          .createTextOutput(cachedJson)
+          .setMimeType(ContentService.MimeType.JSON);
+      }
+    }
+  }
 
+  var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  var allSheets = ss.getSheets();
+  var availableTabs = [];
+  for (var si = 0; si < allSheets.length; si++) {
+    var sh = allSheets[si];
+    if (!sh.isSheetHidden()) {
+      availableTabs.push(sh.getName());
+    }
+  }
 
+  var sheet = requestedTab ? ss.getSheetByName(requestedTab) : null;
+  if (!sheet) {
+    sheet = allSheets[0];
+  }
+  if (!sheet) {
+    throw new Error("Sheet not found in spreadsheet.");
+  }
+
+  var tabName = sheet.getName();
+  var lastRow = Math.min(sheet.getLastRow(), FULL_SEASON_MAX_ROWS);
+  var lastCol = Math.min(sheet.getLastColumn(), MAX_COLS);
+  var styleLastCol = Math.min(lastCol, STYLE_MAX_COLS);
+
+  var values = [];
+  var backgrounds = [];
+  var fontLines = [];
+
+  if (lastRow > 0 && lastCol > 0) {
+    values = sheet.getRange(1, 1, lastRow, lastCol).getValues();
+    var styleRange = sheet.getRange(1, 1, lastRow, styleLastCol);
+    fontLines = styleRange.getFontLines();
+    backgrounds = styleRange.getBackgrounds();
+  }
+
+  var compactRows = [];
+  for (var r = 0; r < values.length; r++) {
+    var vRow = values[r] || [];
+    var bRow = backgrounds[r] || [];
+    var fRow = fontLines[r] || [];
+
+    var sparseV = {};
+    var sparseB = {};
+    var strikeCols = [];
+    var hasB = false;
+
+    for (var c = 0; c < lastCol; c++) {
+      var vVal = vRow[c];
+      if (vVal !== "" && vVal !== null && vVal !== undefined) {
+        var vStr = vVal instanceof Date
+          ? Utilities.formatDate(vVal, "Europe/Oslo", "yyyy-MM-dd")
+          : String(vVal);
+        if (vStr.length > 0) sparseV[c] = vStr;
+      }
+
+      if (c < styleLastCol) {
+        var bStr = String(bRow[c] || "").trim().toLowerCase();
+        if (bStr.length > 0 && bStr !== "#ffffff" && bStr !== "#fff") {
+          sparseB[c] = bStr;
+          hasB = true;
+        }
+        var fStr = String(fRow[c] || "").toLowerCase();
+        if (fStr.indexOf("line-through") !== -1) {
+          strikeCols.push(c);
+        }
+      }
+    }
+
+    var rowObj = { v: sparseV };
+    if (hasB) rowObj.b = sparseB;
+    if (strikeCols.length > 0) rowObj.f = strikeCols;
+    compactRows.push(rowObj);
+  }
+
+  var payloadJson = JSON.stringify({
+    status: "success",
+    format: "v2",
+    tabUsed: tabName,
+    availableTabs: availableTabs,
+    totalRows: lastRow,
+    totalColumns: lastCol,
+    rows: compactRows
+  });
+
+  putChunkedScriptCache(cacheKey, payloadJson, "", FULL_SEASON_CACHE_TTL_SEC);
+
+  return ContentService
+    .createTextOutput(payloadJson)
+    .setMimeType(ContentService.MimeType.JSON);
+}

@@ -394,6 +394,110 @@ export async function downloadSchedule(options?: { force?: boolean }): Promise<S
   return freshPayload;
 }
 
+export interface FullSeasonPayload {
+  tabUsed: string;
+  availableTabs: string[];
+  values: string[][];
+  backgrounds: string[][];
+  fontLines: string[][];
+  syncedAt: string;
+}
+
+const fullSeasonMemoryCache = new Map<string, FullSeasonPayload>();
+
+/**
+ * Fetches the entire season sheet (all rows, without the -14..+40 day window slice)
+ * for desktop reporting / guide trip statistics.
+ *
+ * Works seamlessly both with the optimized `action=fullSeason` endpoint in Code.gs
+ * (compact v2 sparse format, no comments/notes overhead, plus `availableTabs`) and
+ * with older deployed Code.gs versions (which fall through to the full-sheet v1 response).
+ */
+export async function downloadFullSeasonSchedule(options?: {
+  tab?: string;
+  force?: boolean;
+}): Promise<FullSeasonPayload> {
+  const tab = options?.tab?.trim() || '';
+  const force = options?.force === true;
+  const cacheKey = tab || '__default__';
+
+  if (!force) {
+    const cached = fullSeasonMemoryCache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+  }
+
+  const queryParts = ['action=fullSeason'];
+  if (tab) {
+    queryParts.push(`tab=${encodeURIComponent(tab)}`);
+  }
+  if (force) {
+    queryParts.push('force=1');
+  }
+  const sep = CONFIG.sheet.scriptUrl.includes('?') ? '&' : '?';
+  const url = `${CONFIG.sheet.scriptUrl}${sep}${queryParts.join('&')}`;
+
+  const response = await fetch(url, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  });
+
+  if (!response.ok) {
+    throw new Error(`Google Apps Script HTTP ${response.status}`);
+  }
+
+  const json = await response.json();
+  if (json.status !== 'success') {
+    throw new Error(json.message || 'Malformed spreadsheet response.');
+  }
+
+  let values: string[][];
+  let backgrounds: string[][];
+  let fontLines: string[][];
+
+  if (json.format === 'v2' && Array.isArray(json.rows)) {
+    const totalColumns = typeof json.totalColumns === 'number' ? json.totalColumns : 110;
+    const inflated = inflateCompactV2(json.rows as CompactV2Row[], totalColumns);
+    values = inflated.values;
+    backgrounds = inflated.backgrounds;
+    fontLines = inflated.fontLines;
+  } else if (Array.isArray(json.values)) {
+    values = json.values as string[][];
+    backgrounds = Array.isArray(json.backgrounds) ? (json.backgrounds as string[][]) : [];
+    fontLines = Array.isArray(json.fontLines) ? (json.fontLines as string[][]) : [];
+  } else {
+    throw new Error('Malformed full-season spreadsheet response.');
+  }
+
+  const tabUsed =
+    typeof json.tabUsed === 'string' && json.tabUsed.trim().length > 0
+      ? json.tabUsed.trim()
+      : tab || CONFIG.sheet.tabName;
+
+  const availableTabs = Array.isArray(json.availableTabs)
+    ? (json.availableTabs as unknown[])
+        .map((t) => String(t ?? '').trim())
+        .filter((t) => t.length > 0)
+    : [tabUsed];
+
+  const payload: FullSeasonPayload = {
+    tabUsed,
+    availableTabs: availableTabs.includes(tabUsed) ? availableTabs : [tabUsed, ...availableTabs],
+    values,
+    backgrounds,
+    fontLines,
+    syncedAt: new Date().toISOString(),
+  };
+
+  fullSeasonMemoryCache.set(cacheKey, payload);
+  if (!tab) {
+    fullSeasonMemoryCache.set(tabUsed, payload);
+  }
+
+  return payload;
+}
+
 export async function getCachedSchedule(): Promise<SyncPayload | null> {
   if (memoryScheduleCache) {
     return { ...memoryScheduleCache, fromCache: true };
@@ -835,7 +939,7 @@ function detectMeetingPoint(
   return null;
 }
 
-function matchRegularTourTitle(headerTitle: string): string | null {
+export function matchRegularTourTitle(headerTitle: string): string | null {
   const lower = headerTitle.toLowerCase();
 
   if (
@@ -2266,6 +2370,36 @@ export function parseCompanyDayOperations(
 ): CompanyDayOperations {
   const targetRowIdx = findRowIndexForDate(matrix, targetDate);
   if (targetRowIdx === -1) {
+    return {
+      tours: [],
+      vehicles: [],
+      rentalCenterRaw: '',
+      guidesOnDutyRaw: '',
+      minibusDriversRaw: '',
+    };
+  }
+
+  return parseCompanyRowOperations(
+    matrix,
+    notes,
+    comments,
+    backgrounds,
+    fontLines,
+    myInitials,
+    targetRowIdx
+  );
+}
+
+export function parseCompanyRowOperations(
+  matrix: string[][],
+  notes: string[][],
+  comments: SheetCommentItem[],
+  backgrounds: string[][],
+  fontLines: string[][],
+  myInitials: string,
+  targetRowIdx: number
+): CompanyDayOperations {
+  if (targetRowIdx < 2 || targetRowIdx >= matrix.length) {
     return {
       tours: [],
       vehicles: [],

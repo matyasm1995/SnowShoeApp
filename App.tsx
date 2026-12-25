@@ -50,6 +50,7 @@ import {
   type ScheduleStackParamList,
 } from './src/screens/TourOverviewScreen';
 import { TrackingScreen } from './src/screens/TrackingScreen';
+import { TripStatsScreen } from './src/screens/TripStatsScreen';
 import { WeatherScreen } from './src/screens/WeatherScreen';
 import { WelcomeSetupScreen } from './src/screens/WelcomeSetupScreen';
 import { checkAndDownloadUpdateSilently } from './src/services/appUpdateService';
@@ -605,7 +606,17 @@ function AppShell() {
   );
 }
 
+function isWebStatsPathname(): boolean {
+  return (
+    Platform.OS === 'web' &&
+    typeof window !== 'undefined' &&
+    /^\/stats\/?$/i.test(window.location.pathname)
+  );
+}
+
 export default function App() {
+  const [isStatsPage, setIsStatsPage] = useState<boolean>(() => isWebStatsPathname());
+
   useEffect(() => {
     if (Platform.OS !== 'web') {
       void SystemUI.setBackgroundColorAsync(colors.background);
@@ -615,7 +626,17 @@ export default function App() {
     if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
       void navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
+
+    if (typeof window !== 'undefined') {
+      const handlePopState = () => setIsStatsPage(isWebStatsPathname());
+      window.addEventListener('popstate', handlePopState);
+      return () => window.removeEventListener('popstate', handlePopState);
+    }
   }, []);
+
+  if (Platform.OS === 'web' && isStatsPage) {
+    return <TripStatsScreen />;
+  }
 
   const content = (
     <SafeAreaProvider>
