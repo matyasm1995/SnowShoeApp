@@ -63,6 +63,16 @@ export const SANDNESSUNDBRUA_POINT: GeoPoint = {
   elevationMeters: 41,
 };
 
+/**
+ * Temporary low-snow weather location for Ski, Easy Snowshoe & HG/Havila Snowshoe.
+ * Storelva skistadion, Kvaløysletta (OSM node 12062704756 · Kartverket DTM1 ~20m).
+ */
+export const STORELVA_WEATHER_POINT: GeoPoint = {
+  latitude: 69.68567,
+  longitude: 18.78838,
+  elevationMeters: 20,
+};
+
 export const SANDNESSUNDBRUA_GUST_WARNING_MS = 20;
 
 export function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -490,7 +500,7 @@ export const ROUTE_CATALOG: readonly ActivityRoute[] = [
     hasActiveTracking: false,
     trackingMode: 'none',
     trailhead: { latitude: 69.664, longitude: 18.940, elevationMeters: 100 },
-    weatherPoint: { latitude: 69.664, longitude: 18.940, elevationMeters: 100 },
+    weatherPoint: STORELVA_WEATHER_POINT,
     summit: null,
     ascentBearingDeg: 350,
     totalDistanceKm: 2.5,
@@ -514,7 +524,7 @@ export const ROUTE_CATALOG: readonly ActivityRoute[] = [
     hasActiveTracking: false,
     trackingMode: 'none',
     trailhead: { latitude: 69.664, longitude: 18.940, elevationMeters: 100 },
-    weatherPoint: { latitude: 69.664, longitude: 18.940, elevationMeters: 100 },
+    weatherPoint: STORELVA_WEATHER_POINT,
     summit: null,
     ascentBearingDeg: 350,
     totalDistanceKm: 2.5,
@@ -538,7 +548,7 @@ export const ROUTE_CATALOG: readonly ActivityRoute[] = [
     hasActiveTracking: false,
     trackingMode: 'none',
     trailhead: { latitude: 69.664, longitude: 18.940, elevationMeters: 100 },
-    weatherPoint: { latitude: 69.664, longitude: 18.940, elevationMeters: 100 },
+    weatherPoint: STORELVA_WEATHER_POINT,
     summit: null,
     ascentBearingDeg: 350,
     totalDistanceKm: 4.0,
@@ -562,7 +572,7 @@ export const ROUTE_CATALOG: readonly ActivityRoute[] = [
     hasActiveTracking: false,
     trackingMode: 'none',
     trailhead: { latitude: 69.664, longitude: 18.940, elevationMeters: 100 },
-    weatherPoint: { latitude: 69.664, longitude: 18.940, elevationMeters: 100 },
+    weatherPoint: STORELVA_WEATHER_POINT,
     summit: null,
     ascentBearingDeg: 350,
     totalDistanceKm: 4.0,
@@ -629,7 +639,7 @@ export const ROUTE_CATALOG: readonly ActivityRoute[] = [
     hasActiveTracking: false,
     trackingMode: 'none',
     trailhead: { latitude: 69.664, longitude: 18.940, elevationMeters: 100 },
-    weatherPoint: { latitude: 69.664, longitude: 18.940, elevationMeters: 100 },
+    weatherPoint: STORELVA_WEATHER_POINT,
     summit: null,
     ascentBearingDeg: 350,
     totalDistanceKm: 4.0,

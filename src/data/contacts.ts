@@ -214,9 +214,33 @@ export const SHIP_CONTACTS: readonly ContactEntry[] = [
   },
 ];
 
+export const TAXI_MENTION_REGEX = /\b(?:maxi[\s-]?taxis?|taxis?)\b/i;
+
+export const PRIMARY_TAXI_CONTACT = {
+  phone: '77603000',
+  name: 'Tromsø Taxi',
+  bookingNr: '702155',
+} as const;
+
+export function tourHasTaxiScheduled(params: {
+  vehicle?: string | null;
+  rawText?: string | null;
+  cellNote?: string | null;
+  commentsText?: string | null;
+}): boolean {
+  const combined = [
+    params.vehicle ?? '',
+    params.rawText ?? '',
+    params.cellNote ?? '',
+    params.commentsText ?? '',
+  ].join(' ');
+  return TAXI_MENTION_REGEX.test(combined);
+}
+
 export function matchContactsForTour(params: {
   shipName?: string | null;
   tourName?: string | null;
+  vehicle?: string | null;
   rawText?: string | null;
   cellNote?: string | null;
   commentsText?: string | null;
@@ -224,6 +248,7 @@ export function matchContactsForTour(params: {
   const combined = [
     params.shipName ?? '',
     params.tourName ?? '',
+    params.vehicle ?? '',
     params.rawText ?? '',
     params.cellNote ?? '',
     params.commentsText ?? '',
@@ -238,6 +263,19 @@ export function matchContactsForTour(params: {
     if (ship.keywords.some((kw) => combined.includes(kw))) {
       matched.push(ship);
       seenPhones.add(ship.phone.replace(/\s+/g, ''));
+    }
+  }
+
+  if (tourHasTaxiScheduled(params)) {
+    for (const id of ['tromso-taxi', 'din-taxi'] as const) {
+      const taxiContact = CORE_CONTACTS.find((c) => c.id === id);
+      if (taxiContact) {
+        const compact = taxiContact.phone.replace(/\s+/g, '');
+        if (!seenPhones.has(compact)) {
+          matched.push(taxiContact);
+          seenPhones.add(compact);
+        }
+      }
     }
   }
 

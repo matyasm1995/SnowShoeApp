@@ -3639,13 +3639,25 @@ function v2IsCoffeeTour(t) {
   return cat === "coffee trip" || cat === "coffee_snowshoe";
 }
 
+function v2IsStorelvaTour(t) {
+  var cat = String((t && t.category) || "").toLowerCase();
+  return (
+    cat === "ski trip" ||
+    cat === "ski" ||
+    cat === "snowshoe trip" ||
+    cat === "easy_snowshoe"
+  );
+}
+
 function v2SelectBriefingWeather(guideState, env) {
   var tours = (guideState && guideState.tours) || [];
   var mountainTour = null;
   var coffeeTour = null;
+  var storelvaTour = null;
   for (var i = 0; i < tours.length; i++) {
     if (!mountainTour && v2IsMountainTour(tours[i])) mountainTour = tours[i];
     if (!coffeeTour && v2IsCoffeeTour(tours[i])) coffeeTour = tours[i];
+    if (!storelvaTour && v2IsStorelvaTour(tours[i])) storelvaTour = tours[i];
   }
 
   if (mountainTour) {
@@ -3705,6 +3717,15 @@ function v2SelectBriefingWeather(guideState, env) {
     };
   }
 
+  if (storelvaTour && env.storelva) {
+    return {
+      isMountain: false,
+      weatherArea: "Storelva Ski Stadium (Kvaløya)",
+      wx: env.storelva,
+      summitBreakdown: null
+    };
+  }
+
   return {
     isMountain: false,
     weatherArea: "Tromsøya",
@@ -3714,7 +3735,7 @@ function v2SelectBriefingWeather(guideState, env) {
 }
 
 function v2FetchBriefingEnvironment(dateIso) {
-  var cacheKey = "briefing_env_v4_" + dateIso;
+  var cacheKey = "briefing_env_v5_" + dateIso;
   var cache = CacheService.getScriptCache();
   try {
     var cached = cache.get(cacheKey);
@@ -3765,6 +3786,13 @@ function v2FetchBriefingEnvironment(dateIso) {
         dateIso,
       method: "get",
       muteHttpExceptions: true
+    },
+    {
+      // Storelva Ski Stadium, Kvaløysletta (20m) — temporary ski & easy snowshoe location
+      url: "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=69.6857&lon=18.7884&altitude=20",
+      method: "get",
+      headers: { "User-Agent": MET_BRIEFING_UA },
+      muteHttpExceptions: true
     }
   ];
 
@@ -3773,6 +3801,7 @@ function v2FetchBriefingEnvironment(dateIso) {
   var rundfjellet = null;
   var malangen = null;
   var bridge = null;
+  var storelva = null;
   var avalancheLevel = null;
 
   try {
@@ -3791,6 +3820,7 @@ function v2FetchBriefingEnvironment(dateIso) {
     rundfjellet = parseMet(responses[2]);
     malangen = parseMet(responses[3]);
     bridge = parseMet(responses[4]);
+    storelva = parseMet(responses[6]);
 
     if (responses[5] && responses[5].getResponseCode() === 200) {
       try {
@@ -3807,6 +3837,7 @@ function v2FetchBriefingEnvironment(dateIso) {
 
   var env = {
     tromso: tromso,
+    storelva: storelva,
     tverrfjellet: tverrfjellet,
     rundfjellet: rundfjellet,
     malangen: malangen,

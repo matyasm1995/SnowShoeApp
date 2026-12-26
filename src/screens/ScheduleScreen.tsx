@@ -31,6 +31,7 @@ import {
   FileText,
   MessageSquare,
   Palmtree,
+  Phone,
   RefreshCw,
   Ship,
   Sparkles,
@@ -48,6 +49,7 @@ import { WeatherIcon } from '../components/WeatherIcon';
 import { CONFIG } from '../config';
 import { useActiveTour } from '../context/ActiveTourContext';
 import { useTracking } from '../context/TrackingContext';
+import { PRIMARY_TAXI_CONTACT, tourHasTaxiScheduled } from '../data/contacts';
 import {
   hasUnreadReleaseNote,
   LATEST_RELEASE_NOTE,
@@ -62,6 +64,7 @@ import {
   ROUTE_CATALOG,
   SANDNESSUNDBRUA_GUST_WARNING_MS,
   SANDNESSUNDBRUA_POINT,
+  STORELVA_WEATHER_POINT,
   type ActivityRoute,
 } from '../data/routes';
 import { routeIdToWeatherSpotId } from '../data/weatherSpots';
@@ -235,19 +238,25 @@ export function ScheduleScreen() {
   const rundRoute = getRouteById('rundfjellet');
   const coffeeRoute = getRouteById('coffee-malangen');
   const lyngenRoute = getRouteById('lyngen-fjord');
-  const charlottenlundRoute = getRouteById('snowshoe-charlottenlund');
+  const charlottenlundRoute = getRouteById('fatbike-tromsoya');
 
   const tverrForecast = useDualForecast(tverrRoute.weatherPoint, tverrRoute.summit);
   const rundForecast = useDualForecast(rundRoute.weatherPoint, rundRoute.summit);
   const coffeeForecast = useDualForecast(coffeeRoute.weatherPoint, null);
   const lyngenForecast = useDualForecast(lyngenRoute.weatherPoint, null);
+  const storelvaForecast = useDualForecast(STORELVA_WEATHER_POINT, null);
   const charlForecast = useDualForecast(charlottenlundRoute.weatherPoint, null);
   const bridgeForecast = useDualForecast(SANDNESSUNDBRUA_POINT, null);
+
+  const isStorelvaHome = homeCategory === 'ski' || homeCategory === 'easy_snowshoe';
 
   const alertPoint = useMemo(() => {
     if (homeCategory === 'hill_hike') return tverrRoute.weatherPoint;
     if (homeCategory === 'coffee_snowshoe') return coffeeRoute.weatherPoint;
     if (homeCategory === 'fjord_tour') return lyngenRoute.weatherPoint;
+    if (homeCategory === 'ski' || homeCategory === 'easy_snowshoe') {
+      return STORELVA_WEATHER_POINT;
+    }
     return charlottenlundRoute.weatherPoint;
   }, [
     homeCategory,
@@ -309,6 +318,11 @@ export function ScheduleScreen() {
   const lyngenSummary = useMemo(
     () => summarizeForecastWindow(lyngenForecast.bottom?.hourly, dateKey, startMin, endMin),
     [lyngenForecast.bottom?.hourly, dateKey, startMin, endMin]
+  );
+
+  const storelvaSummary = useMemo(
+    () => summarizeForecastWindow(storelvaForecast.bottom?.hourly, dateKey, startMin, endMin),
+    [storelvaForecast.bottom?.hourly, dateKey, startMin, endMin]
   );
 
   const charlSummary = useMemo(
@@ -524,7 +538,9 @@ export function ScheduleScreen() {
           ? coffeeSummary
           : homeCategory === 'fjord_tour'
             ? lyngenSummary
-            : charlSummary;
+            : isStorelvaHome
+              ? storelvaSummary
+              : charlSummary;
 
     const myInitLower = profile.initials.trim().toLowerCase();
     return composeLocalMorningBriefing({
@@ -556,10 +572,12 @@ export function ScheduleScreen() {
     });
   }, [
     homeCategory,
+    isStorelvaHome,
     tverrSummary,
     rundSummary,
     coffeeSummary,
     lyngenSummary,
+    storelvaSummary,
     charlSummary,
     dateKey,
     profile.initials,
@@ -1279,6 +1297,36 @@ export function ScheduleScreen() {
               return null;
             })()}
 
+            {tourHasTaxiScheduled({
+              vehicle: tour.vehicle,
+              rawText: tour.rawText,
+              cellNote: tour.cellNote,
+              commentsText: tour.commentsList
+                .map((c) => `${c.content} ${c.replies.map((r) => r.content).join(' ')}`)
+                .join(' '),
+            }) ? (
+              <View style={styles.taxiCallStrip}>
+                <View style={styles.taxiCallInfo}>
+                  <Text style={styles.taxiCallTitle}>
+                    Taxi scheduled · {PRIMARY_TAXI_CONTACT.name} ({PRIMARY_TAXI_CONTACT.phone})
+                  </Text>
+                  <Text style={styles.taxiCallSub}>
+                    Booking nr: {PRIMARY_TAXI_CONTACT.bookingNr}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    void Linking.openURL(`tel:${PRIMARY_TAXI_CONTACT.phone}`);
+                  }}
+                  style={({ pressed }) => [styles.taxiCallBtn, pressed && styles.pressed]}
+                >
+                  <Phone color={colors.background} size={14} />
+                  <Text style={styles.taxiCallBtnText}>Call</Text>
+                </Pressable>
+              </View>
+            ) : null}
+
             <View style={styles.tourFooter}>
               <View style={styles.paxChip}>
                 <Users color={colors.accent} size={15} />
@@ -1505,6 +1553,59 @@ export function ScheduleScreen() {
             </Text>
           </Pressable>
         </View>
+      ) : isStorelvaHome ? (
+        <View style={[sharedStyles.card, styles.weatherCheckCard]}>
+          <Pressable
+            onPress={() => openWeatherForSpot('storelva')}
+            style={({ pressed }) => [styles.weatherTapArea, pressed && styles.pressed]}
+          >
+            <View style={styles.checkHeader}>
+              <WeatherIcon symbolCode={storelvaSummary.repHour?.symbolCode ?? null} size={22} />
+              <View style={styles.checkTitleCol}>
+                <Text style={styles.checkTitle}>STORELVA SKI STADIUM · TRAIL WEATHER</Text>
+                {storelvaSummary.windowLabel ? (
+                  <Text style={styles.checkWindowLabel}>{storelvaSummary.windowLabel}</Text>
+                ) : null}
+              </View>
+              <Text style={styles.weatherLinkHint}>Forecast →</Text>
+            </View>
+            {storelvaSummary.hasData ? (
+              <View style={styles.singleSummaryRow}>
+                <Text style={styles.singleSummaryTemp}>
+                  {storelvaSummary.repHour
+                    ? formatTemperature(storelvaSummary.repHour.airTemperatureC)
+                    : '—'}
+                </Text>
+                <Text style={styles.singleSummaryWind}>
+                  Max wind {storelvaSummary.peakWindMs.toFixed(1)} m/s{' '}
+                  {storelvaSummary.dirDeg !== null ? windCardinal(storelvaSummary.dirDeg) : ''} · Gust{' '}
+                  {Math.round(storelvaSummary.peakGustMs)} m/s
+                </Text>
+              </View>
+            ) : (
+              <Text style={styles.weatherUnavailableText}>
+                {formatUnavailableWeather(storelvaSummary)}
+              </Text>
+            )}
+          </Pressable>
+
+          <Pressable
+            onPress={() => openWeatherForSpot('kvaloya-bridge')}
+            style={({ pressed }) => [
+              styles.bridgeStrip,
+              bridgeAlert && styles.bridgeStripDanger,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={[styles.bridgeText, bridgeAlert && { color: '#FCA5A5' }]}>
+              {!bridgeSummary.hasData
+                ? `Sandnessundbrua: ${formatUnavailableWeather(bridgeSummary)}`
+                : bridgeAlert
+                  ? `⚠️ Sandnessundbrua gusts ${Math.round(bridgeSummary.peakGustMs)} m/s (${bridgeSummary.peakTime}) — Tap for details`
+                  : `Sandnessundbrua: max gust ${Math.round(bridgeSummary.peakGustMs)} m/s — Tap for details`}
+            </Text>
+          </Pressable>
+        </View>
       ) : (
         <Pressable
           onPress={() => openWeatherForSpot('charlottenlund')}
@@ -1517,7 +1618,11 @@ export function ScheduleScreen() {
           <View style={styles.checkHeader}>
             <WeatherIcon symbolCode={charlSummary.repHour?.symbolCode ?? null} size={22} />
             <View style={styles.checkTitleCol}>
-              <Text style={styles.checkTitle}>CHARLOTTENLUND · TRAIL WEATHER</Text>
+              <Text style={styles.checkTitle}>
+                {homeCategory === 'fatbike'
+                  ? 'CHARLOTTENLUND · FATBIKE'
+                  : 'CHARLOTTENLUND · TRAIL WEATHER'}
+              </Text>
               {charlSummary.windowLabel ? (
                 <Text style={styles.checkWindowLabel}>{charlSummary.windowLabel}</Text>
               ) : null}
@@ -2427,6 +2532,31 @@ const styles = StyleSheet.create({
   },
   vehicleText: { color: colors.textSecondary, fontSize: 10, fontWeight: '700' },
   tourTitle: { color: colors.text, fontSize: 18, fontWeight: '800' },
+  taxiCallStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    backgroundColor: colors.warningDarkBg,
+    borderColor: colors.warning,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  taxiCallInfo: { flex: 1, gap: 1 },
+  taxiCallTitle: { color: colors.text, fontSize: 12, fontWeight: '800' },
+  taxiCallSub: { color: colors.warning, fontSize: 11, fontWeight: '700' },
+  taxiCallBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: colors.accent,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  taxiCallBtnText: { color: colors.background, fontSize: 12, fontWeight: '800' },
   tourFooter: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -50,7 +50,7 @@ import {
   SANDNESSUNDBRUA_GUST_WARNING_MS,
   SANDNESSUNDBRUA_POINT,
 } from '../data/routes';
-import { routeIdToWeatherSpotId } from '../data/weatherSpots';
+import { getBuiltinWeatherSpot, routeIdToWeatherSpotId } from '../data/weatherSpots';
 import { useChecklist } from '../hooks/useChecklist';
 import { useDualForecast } from '../hooks/useDualForecast';
 import { useRoster } from '../hooks/useRoster';
@@ -269,6 +269,7 @@ export function TourOverviewScreen() {
     return matchContactsForTour({
       shipName: activeAssignment.shipName,
       tourName: activeAssignment.tourName,
+      vehicle: activeAssignment.vehicle,
       rawText: activeAssignment.rawText,
       cellNote: activeAssignment.cellNote,
       commentsText,
@@ -549,6 +550,9 @@ export function TourOverviewScreen() {
               <View style={styles.contactInfo}>
                 <Text style={styles.contactName}>{contact.name}</Text>
                 <Text style={styles.contactPhone}>{contact.phone}</Text>
+                {contact.notes ? (
+                  <Text style={styles.contactNotes}>{contact.notes}</Text>
+                ) : null}
               </View>
               <View style={styles.contactButtons}>
                 <Pressable
@@ -695,8 +699,8 @@ export function TourOverviewScreen() {
       >
         <View style={styles.weatherStripTop}>
           <Text style={styles.sectionMiniLabel}>
-            TOUR WINDOW WEATHER
-            {bottomSummary.windowLabel ? ` · ${bottomSummary.windowLabel.toUpperCase()}` : ''}
+            {getBuiltinWeatherSpot(routeIdToWeatherSpotId(activeRoute.id)).name.toUpperCase()}
+            {bottomSummary.windowLabel ? ` · ${bottomSummary.windowLabel.toUpperCase()}` : ' · WEATHER'}
           </Text>
           <Text style={styles.linkText}>Full Forecast →</Text>
         </View>
@@ -1248,6 +1252,7 @@ const styles = StyleSheet.create({
   contactInfo: { flex: 1 },
   contactName: { color: colors.text, fontSize: 14, fontWeight: '800' },
   contactPhone: { color: colors.textSecondary, fontSize: 12, fontWeight: '600' },
+  contactNotes: { color: colors.accentSoft, fontSize: 12, fontWeight: '700', marginTop: 1 },
   contactButtons: { flexDirection: 'row', gap: 6 },
   callPill: {
     flexDirection: 'row',

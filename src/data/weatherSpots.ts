@@ -1,6 +1,7 @@
 import {
   getRouteById,
   SANDNESSUNDBRUA_POINT,
+  STORELVA_WEATHER_POINT,
   type GeoPoint,
 } from './routes';
 import { BREIVIKEIDET_FERRY_POINT, LYNGSEIDET_POINT } from './lyngenTour';
@@ -28,14 +29,23 @@ const STORAGE_KEY_CUSTOM_SPOTS = 'pref:custom_weather_spots_v1';
 const tverrRoute = getRouteById('tverrfjellet');
 const rundRoute = getRouteById('rundfjellet');
 const coffeeRoute = getRouteById('coffee-malangen');
-const charlRoute = getRouteById('snowshoe-charlottenlund');
+const fatbikeRoute = getRouteById('fatbike-tromsoya');
 
 export const BUILTIN_WEATHER_SPOTS: readonly WeatherSpot[] = [
   {
+    id: 'storelva',
+    name: 'Storelva Ski Stadium',
+    subtitle: 'Ski · Easy & HG Snowshoe (Kvaløya)',
+    point: STORELVA_WEATHER_POINT,
+    summit: null,
+    showAvalanche: false,
+    usesBridgeWarning: true,
+  },
+  {
     id: 'charlottenlund',
     name: 'Charlottenlund',
-    subtitle: 'Ski · Fatbike · Snowshoe & Campfire',
-    point: charlRoute.weatherPoint,
+    subtitle: 'Fatbike · Tromsøya',
+    point: fatbikeRoute.weatherPoint,
     summit: null,
     showAvalanche: false,
     usesBridgeWarning: false,
@@ -98,6 +108,14 @@ export const BUILTIN_WEATHER_SPOTS: readonly WeatherSpot[] = [
 
 export function routeIdToWeatherSpotId(routeId: string): string {
   switch (routeId) {
+    case 'ski-charlottenlund':
+    case 'hg-ski':
+    case 'cruise-ski':
+    case 'snowshoe-charlottenlund':
+    case 'hg-snowshoe':
+      return 'storelva';
+    case 'fatbike-tromsoya':
+      return 'charlottenlund';
     case 'tverrfjellet':
       return 'tverrfjellet';
     case 'rundfjellet':
