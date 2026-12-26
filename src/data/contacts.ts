@@ -64,16 +64,9 @@ export const CORE_CONTACTS: readonly ContactEntry[] = [
     id: 'tromso-taxi',
     name: 'Tromsø Taxi',
     category: 'taxi_towing',
-    phone: '77603000',
+    phone: '+4777603000',
     notes: 'Booking nr: 702155',
     keywords: ['taxi', 'tromso taxi'],
-  },
-  {
-    id: 'din-taxi',
-    name: 'Din Taxi',
-    category: 'taxi_towing',
-    phone: '02045',
-    keywords: ['din taxi'],
   },
   {
     id: 'legevakt',
@@ -217,7 +210,7 @@ export const SHIP_CONTACTS: readonly ContactEntry[] = [
 export const TAXI_MENTION_REGEX = /\b(?:maxi[\s-]?taxis?|taxis?)\b/i;
 
 export const PRIMARY_TAXI_CONTACT = {
-  phone: '77603000',
+  phone: '+4777603000',
   name: 'Tromsø Taxi',
   bookingNr: '702155',
 } as const;
@@ -267,14 +260,14 @@ export function matchContactsForTour(params: {
   }
 
   if (tourHasTaxiScheduled(params)) {
-    for (const id of ['tromso-taxi', 'din-taxi'] as const) {
-      const taxiContact = CORE_CONTACTS.find((c) => c.id === id);
-      if (taxiContact) {
-        const compact = taxiContact.phone.replace(/\s+/g, '');
-        if (!seenPhones.has(compact)) {
-          matched.push(taxiContact);
-          seenPhones.add(compact);
-        }
+    const taxiContact = CORE_CONTACTS.find((c) => c.id === 'tromso-taxi');
+    if (taxiContact) {
+      const compact = taxiContact.phone.replace(/\s+/g, '');
+      const localCompact = compact.replace(/^\+47/, '');
+      if (!seenPhones.has(compact) && !seenPhones.has(localCompact)) {
+        matched.push(taxiContact);
+        seenPhones.add(compact);
+        seenPhones.add(localCompact);
       }
     }
   }
@@ -293,8 +286,14 @@ export function matchContactsForTour(params: {
   while ((m = phoneRegex.exec(noteSources)) !== null) {
     const rawNum = m[0].trim();
     const compact = rawNum.replace(/\s+/g, '');
-    if (compact.length >= 8 && !seenPhones.has(compact)) {
+    const localCompact = compact.replace(/^\+47/, '');
+    if (
+      compact.length >= 8 &&
+      !seenPhones.has(compact) &&
+      !seenPhones.has(localCompact)
+    ) {
       seenPhones.add(compact);
+      seenPhones.add(localCompact);
       idx++;
       matched.push({
         id: `extracted-${idx}-${compact}`,
