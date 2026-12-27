@@ -4,6 +4,7 @@ export interface ParsedCandidate {
   height: string;
   weight: string;
   medicalNotes: string;
+  phone: string;
 }
 
 const NON_GUEST_KEYWORDS = [
@@ -267,8 +268,46 @@ function hasGuestDetails(candidate: ParsedCandidate): boolean {
     candidate.bootSize ||
       candidate.height ||
       candidate.weight ||
-      candidate.medicalNotes
+      candidate.medicalNotes ||
+      candidate.phone
   );
+}
+
+/**
+ * Pulls a phone number out of a guest line before size/height parsing, so the
+ * country code in "+49 15256123370" is never mistaken for an EU shoe size.
+ * Matches international numbers (+xx / 00xx, spaces or dashes allowed) and
+ * bare 8–15 digit runs (e.g. Norwegian "98765432").
+ */
+function extractPhone(text: string): { phone: string; cleanText: string } {
+  const intlRegex = /(?:\+|\b00)\d{1,3}(?:[\s-]?\d){6,14}\b/;
+  const bareRegex = /\b\d{8,15}\b/;
+  const m = text.match(intlRegex) ?? text.match(bareRegex);
+  if (!m) return { phone: '', cleanText: text };
+
+  // Spaced numbers can swallow following shoe/height values ("+47 912 34 567 38 165").
+  // Norwegian (+47) numbers have 8 national digits; others max ~13 digits incl. country code.
+  const groups = m[0].split(/[\s-]+/).filter(Boolean);
+  const digitCount = () => groups.join('').replace(/\D/g, '').replace(/^00/, '').length;
+  const isNorwegian = /^(?:\+|00)47/.test(groups[0] ?? '');
+  const maxDigits = isNorwegian ? 10 : 13;
+  while (groups.length > 2 && digitCount() > maxDigits && (groups[groups.length - 1]?.length ?? 0) <= 3) {
+    groups.pop();
+  }
+
+  const kept = groups.join(' ');
+  let phone = groups.join('');
+  if (phone.startsWith('00')) phone = `+${phone.slice(2)}`;
+  const keptStart = m.index ?? text.indexOf(m[0]);
+  // Remove only the kept portion of the original match so trailing metrics stay parseable
+  let consumed = 0;
+  let digitsNeeded = kept.replace(/\D/g, '').length;
+  while (consumed < m[0].length && digitsNeeded > 0) {
+    if (/\d/.test(m[0][consumed]!)) digitsNeeded--;
+    consumed++;
+  }
+  const cleanText = `${text.slice(0, keptStart)} ${text.slice(keptStart + consumed)}`;
+  return { phone, cleanText };
 }
 
 export function parseGuestsFromComment(rawComment: string): ParsedCandidate[] {
@@ -286,7 +325,8 @@ export function parseGuestsFromComment(rawComment: string): ParsedCandidate[] {
     if (NON_GUEST_KEYWORDS.some((kw) => lower.includes(kw))) continue;
     if (NON_GUEST_PATTERNS.some((re) => re.test(line))) continue;
 
-    const { notes, cleanText: afterNotes } = extractMedicalNotes(line);
+    const { phone, cleanText: afterPhone } = extractPhone(line);
+    const { notes, cleanText: afterNotes } = extractMedicalNotes(afterPhone);
     const explicit = extractExplicitMetrics(afterNotes);
     const allMetrics = extractBareMetrics(explicit.cleanText, explicit);
 
@@ -299,6 +339,7 @@ export function parseGuestsFromComment(rawComment: string): ParsedCandidate[] {
         height: allMetrics.heights.join(' / '),
         weight: allMetrics.weights[0] ?? '',
         medicalNotes: notes.join(', '),
+        phone,
       });
     }
   }

@@ -355,6 +355,27 @@ export function RosterScreen() {
       setImportNotice('No guest bookings found in that manifest.');
       return;
     }
+    // Manifest is the source of truth: drop guests that were only auto-filled from
+    // Sheet comments (and never edited), and stop comment auto-fill for this tour.
+    const commentNames = new Set(parsedCandidates.map((c) => c.name.trim().toLowerCase()));
+    const manifestNames = new Set(incoming.map((g) => g.name.trim().toLowerCase()));
+    const removeIds = roster.guests
+      .filter((g) => {
+        const key = g.name.trim().toLowerCase();
+        return (
+          commentNames.has(key) &&
+          !manifestNames.has(key) &&
+          !g.checkedIn &&
+          !g.bookingRef &&
+          !g.skiLength &&
+          !g.poleLength &&
+          !g.assignedGuide
+        );
+      })
+      .map((g) => g.id);
+    void saveJson(`roster:autofilled:v1:${effectiveTourKey}`, true);
+    setAutoFillBanner(null);
+
     const added = roster.importGuests(
       incoming.map((g) => ({
         name: g.name,
@@ -365,7 +386,8 @@ export function RosterScreen() {
         height: '',
         weight: '',
         medicalNotes: g.notes,
-      }))
+      })),
+      { removeIds }
     );
     const totalPax = incoming.reduce((s, g) => s + g.partySize, 0);
     const notesCount = incoming.filter((g) => Boolean(g.notes.trim())).length;
@@ -377,7 +399,7 @@ export function RosterScreen() {
       'iTicket Manifest Imported',
       `Added ${added} booking(s) (${totalPax} pax) from ${sourceLabel}${
         notesCount > 0 ? ` · ${notesCount} note/allergy imported.` : '.'
-      }`
+      }${removeIds.length > 0 ? ` Replaced ${removeIds.length} guest(s) auto-filled from Sheet comments.` : ''}`
     );
   };
 

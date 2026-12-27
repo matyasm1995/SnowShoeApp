@@ -190,7 +190,7 @@ export function useRoster(
   lastSyncedBy: string | null;
   syncNow: () => Promise<void>;
   addGuest: (guest: NewGuestInput) => void;
-  importGuests: (newGuests: NewGuestInput[]) => number;
+  importGuests: (newGuests: NewGuestInput[], options?: { removeIds?: string[] }) => number;
   updateGuest: (id: string, patch: Partial<Omit<Guest, 'id'>>) => void;
   updateGuestMember: (id: string, memberIdx: number, patch: Partial<GuestMember>) => void;
   toggleCheckedIn: (id: string) => void;
@@ -420,11 +420,20 @@ export function useRoster(
   );
 
   const importGuests = useCallback(
-    (incoming: NewGuestInput[]): number => {
+    (incoming: NewGuestInput[], options?: { removeIds?: string[] }): number => {
       const targetKey = storageKey;
-      const current = memoryCache.get(targetKey) ?? [];
-      let addedCount = 0;
       const now = Date.now();
+      const removeSet = new Set(options?.removeIds ?? []);
+      const base = memoryCache.get(targetKey) ?? [];
+      const current =
+        removeSet.size === 0
+          ? base
+          : sharedEnabled
+            ? base.map((g) =>
+                removeSet.has(g.id) ? { ...g, deleted: true, updatedAt: now } : g
+              )
+            : base.filter((g) => !removeSet.has(g.id));
+      let addedCount = 0;
 
       const existingByName = new Map(
         current
