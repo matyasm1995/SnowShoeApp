@@ -4,11 +4,12 @@ import {
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { Check, Copy, Phone, X } from 'lucide-react-native';
+import { Check, Clock, Copy, Phone, X } from 'lucide-react-native';
 
 import { PRIMARY_TAXI_CONTACT } from '../data/contacts';
 import { colors, touchTarget } from '../theme';
@@ -81,12 +82,47 @@ export function TaxiOrderModal({
             </Pressable>
           </View>
 
-          <View style={styles.body}>
+          <ScrollView contentContainerStyle={styles.body}>
             <Text style={styles.explanation}>
               Taxi is planned as transport for this tour, so you need to order it
               yourself. Tell {PRIMARY_TAXI_CONTACT.name} to charge Tromsø Outdoor
               using the company code below.
             </Text>
+
+            <View style={styles.timingCard}>
+              <View style={styles.timingHeader}>
+                <Clock color={colors.ice} size={14} />
+                <Text style={styles.timingHeaderText}>WHEN TO ORDER</Text>
+              </View>
+
+              <View style={styles.timingRow}>
+                <Text style={styles.timingLabel}>Call to order</Text>
+                <Text style={styles.timingDetail}>
+                  ~1 hour before the tour (guest numbers can still change until then).
+                </Text>
+              </View>
+
+              <View style={styles.timingRow}>
+                <Text style={styles.timingLabel}>Pickup (start)</Text>
+                <Text style={styles.timingDetail}>
+                  5–10 minutes after the tour starts.
+                </Text>
+              </View>
+
+              <View style={styles.timingRow}>
+                <Text style={styles.timingLabel}>Pickup (return)</Text>
+                <Text style={styles.timingDetail}>
+                  20–25 min before tour end on Kvaløya · 10–15 min before on Tromsøya.
+                </Text>
+              </View>
+
+              <View style={styles.timingRow}>
+                <Text style={styles.timingLabel}>Cancellation</Text>
+                <Text style={styles.timingDetail}>
+                  Must be cancelled more than 30 minutes before pickup.
+                </Text>
+              </View>
+            </View>
 
             <View style={styles.codeCard}>
               <View style={styles.codeInfo}>
@@ -133,7 +169,7 @@ export function TaxiOrderModal({
                 Call {PRIMARY_TAXI_CONTACT.displayPhone}
               </Text>
             </Pressable>
-          </View>
+          </ScrollView>
         </Pressable>
       </Pressable>
     </Modal>
@@ -152,7 +188,7 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 18,
     borderTopColor: colors.border,
     borderTopWidth: 1,
-    paddingBottom: 24,
+    maxHeight: '85%',
   },
   header: {
     flexDirection: 'row',
@@ -189,12 +225,46 @@ const styles = StyleSheet.create({
   body: {
     paddingHorizontal: 16,
     paddingTop: 14,
+    paddingBottom: 24,
     gap: 14,
   },
   explanation: {
     color: colors.text,
     fontSize: 14,
     lineHeight: 20,
+  },
+  timingCard: {
+    backgroundColor: '#0E1116',
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 10,
+  },
+  timingHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  timingHeaderText: {
+    color: colors.ice,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  timingRow: {
+    gap: 2,
+  },
+  timingLabel: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  timingDetail: {
+    color: colors.textSecondary,
+    fontSize: 13,
+    lineHeight: 18,
   },
   codeCard: {
     flexDirection: 'row',
