@@ -43,13 +43,14 @@ import {
 import { MorningBriefingCard } from '../components/MorningBriefingCard';
 import { ReleaseNotesModal } from '../components/ReleaseNotesModal';
 import { ScheduleCalendarModal } from '../components/ScheduleCalendarModal';
+import { TaxiOrderModal } from '../components/TaxiOrderModal';
 import { TripReportModal } from '../components/TripReportModal';
 import { WeatherAlertModal } from '../components/WeatherAlertModal';
 import { WeatherIcon } from '../components/WeatherIcon';
 import { CONFIG } from '../config';
 import { useActiveTour } from '../context/ActiveTourContext';
 import { useTracking } from '../context/TrackingContext';
-import { PRIMARY_TAXI_CONTACT, tourHasTaxiScheduled } from '../data/contacts';
+import { tourHasTaxiScheduled } from '../data/contacts';
 import {
   hasUnreadReleaseNote,
   LATEST_RELEASE_NOTE,
@@ -171,6 +172,7 @@ export function ScheduleScreen() {
   const [updateReady, setUpdateReady] = useState(false);
   const [unreadReleaseNote, setUnreadReleaseNote] = useState(false);
   const [showReleaseNotes, setShowReleaseNotes] = useState(false);
+  const [taxiModalTourLabel, setTaxiModalTourLabel] = useState<string | null>(null);
   const [webPushStatus, setWebPushStatus] = useState<WebPushStatus>('unsupported');
   const [webPushBusy, setWebPushBusy] = useState(false);
   const [webPushDismissed, setWebPushDismissed] = useState(false);
@@ -1297,39 +1299,6 @@ export function ScheduleScreen() {
               return null;
             })()}
 
-            {tourHasTaxiScheduled({
-              vehicle: tour.vehicle,
-              rawText: tour.rawText,
-              cellNote: tour.cellNote,
-              commentsText: tour.commentsList
-                .map((c) => `${c.content} ${c.replies.map((r) => r.content).join(' ')}`)
-                .join(' '),
-            }) ? (
-              <View style={styles.taxiCallStrip}>
-                <View style={styles.taxiCallInfo}>
-                  <Text style={styles.taxiCallTitle}>
-                    Remember to order taxi
-                  </Text>
-                  <Text style={styles.taxiCallSub}>
-                    {PRIMARY_TAXI_CONTACT.name} · {PRIMARY_TAXI_CONTACT.phone}
-                  </Text>
-                  <Text style={styles.taxiCallSub}>
-                    Booking nr: {PRIMARY_TAXI_CONTACT.bookingNr}
-                  </Text>
-                </View>
-                <Pressable
-                  onPress={(e) => {
-                    e.stopPropagation();
-                    void Linking.openURL(`tel:${PRIMARY_TAXI_CONTACT.phone}`);
-                  }}
-                  style={({ pressed }) => [styles.taxiCallBtn, pressed && styles.pressed]}
-                >
-                  <Phone color={colors.background} size={14} />
-                  <Text style={styles.taxiCallBtnText}>Call</Text>
-                </Pressable>
-              </View>
-            ) : null}
-
             <View style={styles.tourFooter}>
               <View style={styles.paxChip}>
                 <Users color={colors.accent} size={15} />
@@ -1337,6 +1306,31 @@ export function ScheduleScreen() {
                   {formatGuestCountCompact(tour.guestCount, tour.guestBreakdown)}
                 </Text>
               </View>
+
+              {tourHasTaxiScheduled({
+                vehicle: tour.vehicle,
+                rawText: tour.rawText,
+                cellNote: tour.cellNote,
+                commentsText: tour.commentsList
+                  .map((c) => `${c.content} ${c.replies.map((r) => r.content).join(' ')}`)
+                  .join(' '),
+              }) ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    setTaxiModalTourLabel(
+                      tour.startTimeLabel
+                        ? `${tour.tourName} · ${tour.startTimeLabel}`
+                        : tour.tourName
+                    );
+                  }}
+                  style={({ pressed }) => [styles.orderTaxiChip, pressed && styles.pressed]}
+                >
+                  <Phone color={colors.warning} size={12} />
+                  <Text style={styles.orderTaxiChipText}>Order Taxi</Text>
+                </Pressable>
+              ) : null}
 
               {!isDriverOnly && report ? (
                 <View style={styles.reportDoneChip}>
@@ -2034,6 +2028,12 @@ export function ScheduleScreen() {
         visible={showReleaseNotes}
         onClose={() => setShowReleaseNotes(false)}
       />
+
+      <TaxiOrderModal
+        visible={taxiModalTourLabel !== null}
+        tourLabel={taxiModalTourLabel}
+        onClose={() => setTaxiModalTourLabel(null)}
+      />
     </ScrollView>
   );
 }
@@ -2535,35 +2535,23 @@ const styles = StyleSheet.create({
   },
   vehicleText: { color: colors.textSecondary, fontSize: 10, fontWeight: '700' },
   tourTitle: { color: colors.text, fontSize: 18, fontWeight: '800' },
-  taxiCallStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    backgroundColor: colors.warningDarkBg,
-    borderColor: colors.warning,
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
-  taxiCallInfo: { flex: 1, gap: 1 },
-  taxiCallTitle: { color: colors.text, fontSize: 12, fontWeight: '800' },
-  taxiCallSub: { color: colors.warning, fontSize: 11, fontWeight: '700' },
-  taxiCallBtn: {
+  orderTaxiChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: colors.accent,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    backgroundColor: colors.warningDarkBg,
+    borderColor: colors.warning,
+    borderWidth: 1,
+    borderRadius: 7,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
   },
-  taxiCallBtnText: { color: colors.background, fontSize: 12, fontWeight: '800' },
+  orderTaxiChipText: { color: colors.warning, fontSize: 11, fontWeight: '800' },
   tourFooter: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    flexWrap: 'wrap',
+    gap: 8,
     marginTop: 2,
   },
   paxChip: { flexDirection: 'row', alignItems: 'center', gap: 5 },

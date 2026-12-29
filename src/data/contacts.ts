@@ -65,7 +65,7 @@ export const CORE_CONTACTS: readonly ContactEntry[] = [
     name: 'Tromsø Taxi',
     category: 'taxi_towing',
     phone: '+4777603000',
-    notes: 'Booking nr: 702155',
+    notes: 'Company code: 702155',
     keywords: ['taxi', 'tromso taxi'],
   },
   {
@@ -211,8 +211,9 @@ export const TAXI_MENTION_REGEX = /\b(?:maxi[\s-]?taxis?|taxis?)\b/i;
 
 export const PRIMARY_TAXI_CONTACT = {
   phone: '+4777603000',
+  displayPhone: '+47 77 60 30 00',
   name: 'Tromsø Taxi',
-  bookingNr: '702155',
+  companyCode: '702155',
 } as const;
 
 export function tourHasTaxiScheduled(params: {
