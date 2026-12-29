@@ -1266,45 +1266,40 @@ export function ScheduleScreen() {
               </View>
             </View>
 
-            <Text style={styles.tourTitle}>{tour.tourName}</Text>
+            <View style={styles.tourMainRow}>
+              <View style={styles.tourMainLeft}>
+                <Text style={styles.tourTitle}>{tour.tourName}</Text>
 
-            {(() => {
-              const myInitLower = profile.initials.trim().toLowerCase();
-              const coGuides = tour.assignedGuides.filter(
-                (g) => g.toLowerCase() !== myInitLower
-              );
-              if (isDriverOnly && tour.assignedGuides.length > 0) {
-                return (
-                  <Text style={styles.crewLine}>
-                    Guide:{' '}
-                    {tour.assignedGuides.map((g) => formatInitialWithName(g)).join(', ')}
-                  </Text>
-                );
-              }
-              if (!isDriverOnly && (coGuides.length > 0 || tour.driverLabel)) {
-                return (
-                  <View style={styles.myCrewCol}>
-                    {coGuides.length > 0 ? (
+                {(() => {
+                  const myInitLower = profile.initials.trim().toLowerCase();
+                  const coGuides = tour.assignedGuides.filter(
+                    (g) => g.toLowerCase() !== myInitLower
+                  );
+                  if (isDriverOnly && tour.assignedGuides.length > 0) {
+                    return (
                       <Text style={styles.crewLine}>
-                        {coGuides.length === 1 ? 'Co-guide: ' : 'Co-guides: '}
-                        {coGuides.map((g) => formatInitialWithName(g)).join(', ')}
+                        Guide:{' '}
+                        {tour.assignedGuides.map((g) => formatInitialWithName(g)).join(', ')}
                       </Text>
-                    ) : null}
-                    {tour.driverLabel ? (
-                      <Text style={styles.crewLine}>Driver: {tour.driverLabel}</Text>
-                    ) : null}
-                  </View>
-                );
-              }
-              return null;
-            })()}
-
-            <View style={styles.tourFooter}>
-              <View style={styles.paxChip}>
-                <Users color={colors.accent} size={15} />
-                <Text style={styles.paxText}>
-                  {formatGuestCountCompact(tour.guestCount, tour.guestBreakdown)}
-                </Text>
+                    );
+                  }
+                  if (!isDriverOnly && (coGuides.length > 0 || tour.driverLabel)) {
+                    return (
+                      <View style={styles.myCrewCol}>
+                        {coGuides.length > 0 ? (
+                          <Text style={styles.crewLine}>
+                            {coGuides.length === 1 ? 'Co-guide: ' : 'Co-guides: '}
+                            {coGuides.map((g) => formatInitialWithName(g)).join(', ')}
+                          </Text>
+                        ) : null}
+                        {tour.driverLabel ? (
+                          <Text style={styles.crewLine}>Driver: {tour.driverLabel}</Text>
+                        ) : null}
+                      </View>
+                    );
+                  }
+                  return null;
+                })()}
               </View>
 
               {tourHasTaxiScheduled({
@@ -1327,10 +1322,19 @@ export function ScheduleScreen() {
                   }}
                   style={({ pressed }) => [styles.orderTaxiChip, pressed && styles.pressed]}
                 >
-                  <Phone color={colors.warning} size={12} />
+                  <Phone color={colors.warning} size={15} />
                   <Text style={styles.orderTaxiChipText}>Order Taxi</Text>
                 </Pressable>
               ) : null}
+            </View>
+
+            <View style={styles.tourFooter}>
+              <View style={styles.paxChip}>
+                <Users color={colors.accent} size={15} />
+                <Text style={styles.paxText}>
+                  {formatGuestCountCompact(tour.guestCount, tour.guestBreakdown)}
+                </Text>
+              </View>
 
               {!isDriverOnly && report ? (
                 <View style={styles.reportDoneChip}>
@@ -2534,19 +2538,29 @@ const styles = StyleSheet.create({
     borderRadius: 5,
   },
   vehicleText: { color: colors.textSecondary, fontSize: 10, fontWeight: '700' },
+  tourMainRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  tourMainLeft: {
+    flex: 1,
+    gap: 4,
+  },
   tourTitle: { color: colors.text, fontSize: 18, fontWeight: '800' },
   orderTaxiChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 6,
     backgroundColor: colors.warningDarkBg,
     borderColor: colors.warning,
     borderWidth: 1,
-    borderRadius: 7,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    borderRadius: 9,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
-  orderTaxiChipText: { color: colors.warning, fontSize: 11, fontWeight: '800' },
+  orderTaxiChipText: { color: colors.warning, fontSize: 13, fontWeight: '800' },
   tourFooter: {
     flexDirection: 'row',
     alignItems: 'center',
