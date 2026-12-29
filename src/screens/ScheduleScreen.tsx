@@ -1308,7 +1308,10 @@ export function ScheduleScreen() {
               <View style={styles.taxiCallStrip}>
                 <View style={styles.taxiCallInfo}>
                   <Text style={styles.taxiCallTitle}>
-                    Taxi scheduled · {PRIMARY_TAXI_CONTACT.name} ({PRIMARY_TAXI_CONTACT.phone})
+                    Remember to order taxi
+                  </Text>
+                  <Text style={styles.taxiCallSub}>
+                    {PRIMARY_TAXI_CONTACT.name} · {PRIMARY_TAXI_CONTACT.phone}
                   </Text>
                   <Text style={styles.taxiCallSub}>
                     Booking nr: {PRIMARY_TAXI_CONTACT.bookingNr}
