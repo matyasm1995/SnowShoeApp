@@ -956,15 +956,15 @@ export function ScheduleScreen() {
                         </View>
                       ) : null}
                       <Text style={styles.tourTitle}>{ct.tourName}</Text>
+                      {ct.shipName ? (
+                        <View style={styles.shipBadge}>
+                          <Ship color="rgba(56, 189, 248, 0.7)" size={12} />
+                          <Text style={styles.shipText}>{ct.shipName}</Text>
+                        </View>
+                      ) : null}
                     </View>
-                    {ct.vehicle || statusBadge || ct.shipName ? (
+                    {statusBadge || ct.vehicle ? (
                       <View style={styles.badgesColumn}>
-                        {ct.vehicle ? (
-                          <View style={styles.vehicleBadge}>
-                            <Bus color={colors.background} size={12} />
-                            <Text style={styles.vehicleText}>{ct.vehicle}</Text>
-                          </View>
-                        ) : null}
                         {statusBadge ? (
                           <View
                             style={[
@@ -977,10 +977,10 @@ export function ScheduleScreen() {
                             </Text>
                           </View>
                         ) : null}
-                        {ct.shipName ? (
-                          <View style={styles.shipBadge}>
-                            <Ship color="rgba(56, 189, 248, 0.7)" size={12} />
-                            <Text style={styles.shipText}>{ct.shipName}</Text>
+                        {ct.vehicle ? (
+                          <View style={styles.vehicleBadge}>
+                            <Bus color={colors.background} size={12} />
+                            <Text style={styles.vehicleText}>{ct.vehicle}</Text>
                           </View>
                         ) : null}
                       </View>
@@ -1229,55 +1229,6 @@ export function ScheduleScreen() {
               pressed && styles.pressed,
             ]}
           >
-            <View style={styles.tourHeader}>
-              <View style={styles.tourHeaderLeft}>
-                <Text style={styles.tourTag}>
-                  {tour.isCharter ? 'CHARTER' : 'TOUR'}
-                  {tour.startTimeLabel
-                    ? ` · ${tour.startTimeLabel}${tour.endTimeLabel ? `–${tour.endTimeLabel}` : ''}`
-                    : ''}
-                </Text>
-                {isDriverOnly ? (
-                  <View style={styles.driverBadge}>
-                    <Text style={styles.driverBadgeText}>
-                      {tour.drivers.length > 1 && tour.driverLabel
-                        ? `DRIVER · ${tour.driverLabel}`
-                        : 'DRIVER'}
-                    </Text>
-                  </View>
-                ) : null}
-                <Text style={styles.tourTitle}>{tour.tourName}</Text>
-              </View>
-              {tour.vehicle || statusBadge || tour.shipName ? (
-                <View style={styles.badgesColumn}>
-                  {tour.vehicle ? (
-                    <View style={styles.vehicleBadge}>
-                      <Bus color={colors.background} size={12} />
-                      <Text style={styles.vehicleText}>{tour.vehicle}</Text>
-                    </View>
-                  ) : null}
-                  {statusBadge ? (
-                    <View
-                      style={[
-                        styles.statusColorBadge,
-                        { backgroundColor: statusBadge.bg, borderColor: statusBadge.color },
-                      ]}
-                    >
-                      <Text style={[styles.statusColorText, { color: statusBadge.color }]}>
-                        {statusBadge.label}
-                      </Text>
-                    </View>
-                  ) : null}
-                  {tour.shipName ? (
-                    <View style={styles.shipBadge}>
-                      <Ship color="rgba(56, 189, 248, 0.7)" size={12} />
-                      <Text style={styles.shipText}>{tour.shipName}</Text>
-                    </View>
-                  ) : null}
-                </View>
-              ) : null}
-            </View>
-
             {(() => {
               const myInitLower = profile.initials.trim().toLowerCase();
               const coGuides = tour.assignedGuides.filter(
@@ -1294,48 +1245,101 @@ export function ScheduleScreen() {
                   .map((c) => `${c.content} ${c.replies.map((r) => r.content).join(' ')}`)
                   .join(' '),
               });
-              if (!showCrew && !showTaxi) return null;
+
               return (
-                <View style={styles.tourMainRow}>
-                  <View style={styles.tourMainLeft}>
-                    {isDriverOnly && tour.assignedGuides.length > 0 ? (
-                      <Text style={styles.crewLine}>
-                        Guide:{' '}
-                        {tour.assignedGuides.map((g) => formatInitialWithName(g)).join(', ')}
+                <>
+                  <View style={styles.tourHeader}>
+                    <View style={styles.tourHeaderLeft}>
+                      <Text style={styles.tourTag}>
+                        {tour.isCharter ? 'CHARTER' : 'TOUR'}
+                        {tour.startTimeLabel
+                          ? ` · ${tour.startTimeLabel}${tour.endTimeLabel ? `–${tour.endTimeLabel}` : ''}`
+                          : ''}
                       </Text>
-                    ) : !isDriverOnly && (coGuides.length > 0 || tour.driverLabel) ? (
-                      <View style={styles.myCrewCol}>
-                        {coGuides.length > 0 ? (
-                          <Text style={styles.crewLine}>
-                            {coGuides.length === 1 ? 'Co-guide: ' : 'Co-guides: '}
-                            {coGuides.map((g) => formatInitialWithName(g)).join(', ')}
+                      {isDriverOnly ? (
+                        <View style={styles.driverBadge}>
+                          <Text style={styles.driverBadgeText}>
+                            {tour.drivers.length > 1 && tour.driverLabel
+                              ? `DRIVER · ${tour.driverLabel}`
+                              : 'DRIVER'}
                           </Text>
+                        </View>
+                      ) : null}
+                      <Text style={styles.tourTitle}>{tour.tourName}</Text>
+                      {tour.shipName ? (
+                        <View style={styles.shipBadge}>
+                          <Ship color="rgba(56, 189, 248, 0.7)" size={12} />
+                          <Text style={styles.shipText}>{tour.shipName}</Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    {statusBadge || tour.vehicle || showTaxi ? (
+                      <View style={styles.badgesColumn}>
+                        {statusBadge ? (
+                          <View
+                            style={[
+                              styles.statusColorBadge,
+                              { backgroundColor: statusBadge.bg, borderColor: statusBadge.color },
+                            ]}
+                          >
+                            <Text style={[styles.statusColorText, { color: statusBadge.color }]}>
+                              {statusBadge.label}
+                            </Text>
+                          </View>
                         ) : null}
-                        {tour.driverLabel ? (
-                          <Text style={styles.crewLine}>Driver: {tour.driverLabel}</Text>
+                        {tour.vehicle ? (
+                          <View style={styles.vehicleBadge}>
+                            <Bus color={colors.background} size={12} />
+                            <Text style={styles.vehicleText}>{tour.vehicle}</Text>
+                          </View>
+                        ) : null}
+                        {showTaxi ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            hitSlop={{ top: 4, bottom: 6, left: 8, right: 6 }}
+                            onPress={(e) => {
+                              e.stopPropagation();
+                              setTaxiModalTourLabel(
+                                tour.startTimeLabel
+                                  ? `${tour.tourName} · ${tour.startTimeLabel}`
+                                  : tour.tourName
+                              );
+                            }}
+                            style={({ pressed }) => [styles.orderTaxiChip, pressed && styles.pressed]}
+                          >
+                            <Phone color={colors.warning} size={12} />
+                            <Text style={styles.orderTaxiChipText}>Order Taxi</Text>
+                          </Pressable>
                         ) : null}
                       </View>
                     ) : null}
                   </View>
 
-                  {showTaxi ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        setTaxiModalTourLabel(
-                          tour.startTimeLabel
-                            ? `${tour.tourName} · ${tour.startTimeLabel}`
-                            : tour.tourName
-                        );
-                      }}
-                      style={({ pressed }) => [styles.orderTaxiChip, pressed && styles.pressed]}
-                    >
-                      <Phone color={colors.warning} size={15} />
-                      <Text style={styles.orderTaxiChipText}>Order Taxi</Text>
-                    </Pressable>
+                  {showCrew ? (
+                    <View style={styles.tourMainRow}>
+                      <View style={styles.tourMainLeft}>
+                        {isDriverOnly && tour.assignedGuides.length > 0 ? (
+                          <Text style={styles.crewLine}>
+                            Guide:{' '}
+                            {tour.assignedGuides.map((g) => formatInitialWithName(g)).join(', ')}
+                          </Text>
+                        ) : (
+                          <View style={styles.myCrewCol}>
+                            {coGuides.length > 0 ? (
+                              <Text style={styles.crewLine}>
+                                {coGuides.length === 1 ? 'Co-guide: ' : 'Co-guides: '}
+                                {coGuides.map((g) => formatInitialWithName(g)).join(', ')}
+                              </Text>
+                            ) : null}
+                            {tour.driverLabel ? (
+                              <Text style={styles.crewLine}>Driver: {tour.driverLabel}</Text>
+                            ) : null}
+                          </View>
+                        )}
+                      </View>
+                    </View>
                   ) : null}
-                </View>
+                </>
               );
             })()}
 
@@ -2589,15 +2593,16 @@ const styles = StyleSheet.create({
   orderTaxiChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
     backgroundColor: colors.warningDarkBg,
     borderColor: colors.warning,
     borderWidth: 1,
-    borderRadius: 9,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    borderRadius: 7,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    marginTop: 1,
   },
-  orderTaxiChipText: { color: colors.warning, fontSize: 13, fontWeight: '800' },
+  orderTaxiChipText: { color: colors.warning, fontSize: 11, fontWeight: '800' },
   tourFooter: {
     flexDirection: 'row',
     alignItems: 'center',
