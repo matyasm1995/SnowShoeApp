@@ -1,0 +1,55 @@
+name: CI Check & Web PWA Build
+
+on:
+  push:
+    branches:
+      - v2.0
+      - main
+  pull_request:
+    branches:
+      - v2.0
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-and-build:
+    name: Check & Build Web PWA
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --config.node-linker=hoisted
+
+      - name: Run typecheck, syntax checks, and unit tests
+        run: pnpm check
+
+      - name: Build Web PWA
+        run: pnpm build:web
+
+      - name: Verify PWA output artifacts
+        run: |
+          test -f dist/index.html && \
+          test -f dist/sw.js && \
+          test -f dist/manifest.json && \
+          test -f dist/_headers && \
+          test -f dist/_redirects

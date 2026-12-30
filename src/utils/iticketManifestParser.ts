@@ -289,7 +289,7 @@ export function parseIticketManifestXlsx(bytes: Uint8Array): ManifestTourSheet[]
           if (colKey === 'A' || colKey === 'B' || colKey === 'C' || colKey === 'D' || colKey === 'E') {
             continue;
           }
-          if (/\b(?:note|notes|comment|comments|allerg|diet|medical|info|message|remark|special)\b/i.test(headerVal)) {
+          if (/\b(?:notes?|comments?|allerg[a-z]*|diet[a-z]*|medical|info|messages?|remarks?|special)\b/i.test(headerVal)) {
             extraNoteCols.push(colKey);
           }
         }

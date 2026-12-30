@@ -17,7 +17,6 @@ ios/
 *.tsbuildinfo
 .idea/
 .vscode/
-AGENTS.md
 TODO.md
 .antigravityignore
 google-services.json

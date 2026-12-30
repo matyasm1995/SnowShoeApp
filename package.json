@@ -8,7 +8,10 @@
     "android": "expo start --android",
     "web": "expo start --web",
     "build:web": "expo export --platform web && node scripts/patch-web-pwa.js",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "check:syntax": "node scripts/check-syntax.js",
+    "test:unit": "vitest run --reporter=dot",
+    "check": "tsc --noEmit && node scripts/check-syntax.js && vitest run --reporter=dot"
   },
   "dependencies": {
     "@babel/runtime": "^8.1.0",
@@ -51,6 +54,7 @@
     "@types/react": "~18.3.18",
     "@types/suncalc": "^1.9.2",
     "ts-node": "^10.9.2",
-    "typescript": "~5.3.3"
+    "typescript": "~5.3.3",
+    "vitest": "^3.2.7"
   }
 }
