@@ -1,7 +1,7 @@
 import type { GuideAssignment } from '../services/googleSheetsService';
 import type { TourCategory } from './routes';
 
-export type RoadCorridorId = 'kvaloya' | 'malangen' | 'lyngen';
+export type RoadCorridorId = 'storelva' | 'kvaloya' | 'malangen' | 'lyngen';
 
 export interface RoadCorridor {
   id: RoadCorridorId;
@@ -41,13 +41,40 @@ export const COFFEE_TRIP_PARKING_GPS = {
   lon: 18.863105,
 } as const;
 
+export const STORELVA_PARKING_GPS = {
+  lat: 69.68567,
+  lon: 18.78838,
+} as const;
+
 export const ALL_ROAD_CORRIDOR_IDS: readonly RoadCorridorId[] = [
+  'storelva',
   'kvaloya',
   'malangen',
   'lyngen',
 ];
 
 export const ROAD_CORRIDORS: readonly RoadCorridor[] = [
+  {
+    id: 'storelva',
+    title: 'Storelva · Sandnessundbrua',
+    shortLabel: 'Storelva (Fv862)',
+    fromToLabel: 'Fredrik Langes gate 14 → Sandnessundbrua → Storelva Ski Stadium',
+    roadsLabel: 'Fv862',
+    distanceLabel: '11.8 km · ~20 min',
+    parking: STORELVA_PARKING_GPS,
+    allowedRoads: ['F862', 'E8'],
+    tourCategories: ['ski', 'easy_snowshoe'],
+    defaultWeatherSpotId: 'storelva',
+    vegvesenMapUrl: 'https://www.vegvesen.no/trafikk/kart#lat=69.683&lng=18.87&zoom=11',
+    polyline: [
+      [18.95623, 69.64993], [18.95388, 69.6478], [18.95113, 69.64828], [18.95102, 69.65132],
+      [18.93895, 69.65009], [18.93834, 69.65413], [18.93119, 69.65658], [18.92775, 69.66186],
+      [18.91451, 69.66761], [18.92134, 69.66991], [18.91778, 69.67211], [18.90837, 69.67266],
+      [18.90081, 69.67939], [18.90834, 69.6857], [18.9079, 69.68855], [18.9025, 69.6910],
+      [18.89474, 69.69389], [18.88371, 69.69585], [18.84572, 69.68541], [18.79506, 69.68329],
+      [18.78838, 69.68567],
+    ],
+  },
   {
     id: 'kvaloya',
     title: 'Tverrfjellet · Kvaløya',
@@ -82,7 +109,7 @@ export const ROAD_CORRIDORS: readonly RoadCorridor[] = [
     parking: COFFEE_TRIP_PARKING_GPS,
     allowedRoads: ['F862', 'E8', 'F858'],
     tourCategories: ['coffee_snowshoe'],
-    defaultWeatherSpotId: 'coffee-malangen',
+    defaultWeatherSpotId: 'coffee-hike',
     vegvesenMapUrl: 'https://www.vegvesen.no/trafikk/kart#lat=69.595&lng=18.84&zoom=10',
     polyline: [
       [18.95623, 69.64993], [18.95388, 69.6478], [18.95102, 69.65132], [18.93895, 69.65009],
@@ -109,7 +136,7 @@ export const ROAD_CORRIDORS: readonly RoadCorridor[] = [
     parking: { lat: 69.576258, lon: 20.21907 },
     allowedRoads: ['F862', 'E8', 'F91', 'F868', 'E6'],
     tourCategories: ['fjord_tour'],
-    defaultWeatherSpotId: 'lyngen-fjord',
+    defaultWeatherSpotId: 'lyngseidet',
     vegvesenMapUrl: 'https://www.vegvesen.no/trafikk/kart#lat=69.50&lng=19.65&zoom=8',
     hasFerryCrossing: true,
     polyline: [
@@ -154,6 +181,12 @@ export function getRoadCorridorById(id: RoadCorridorId): RoadCorridor {
 
 export function corridorIdForRouteId(routeId: string): RoadCorridorId | null {
   switch (routeId) {
+    case 'snowshoe-charlottenlund':
+    case 'hg-snowshoe':
+    case 'ski-charlottenlund':
+    case 'hg-ski':
+    case 'cruise-ski':
+      return 'storelva';
     case 'tverrfjellet':
     case 'rundfjellet':
       return 'kvaloya';
@@ -168,12 +201,16 @@ export function corridorIdForRouteId(routeId: string): RoadCorridorId | null {
 
 export function corridorIdForWeatherSpotId(spotId: string): RoadCorridorId | null {
   switch (spotId) {
+    case 'storelva':
+    case 'kvaloya-bridge':
+      return 'storelva';
     case 'tverrfjellet':
     case 'rundfjellet':
-    case 'kvaloya-bridge':
       return 'kvaloya';
+    case 'coffee-hike':
     case 'coffee-malangen':
       return 'malangen';
+    case 'lyngseidet':
     case 'lyngen-fjord':
     case 'breivikeidet-ferry':
       return 'lyngen';
@@ -184,6 +221,9 @@ export function corridorIdForWeatherSpotId(spotId: string): RoadCorridorId | nul
 
 export function corridorIdForTourCategory(category: TourCategory): RoadCorridorId | null {
   switch (category) {
+    case 'ski':
+    case 'easy_snowshoe':
+      return 'storelva';
     case 'hill_hike':
       return 'kvaloya';
     case 'coffee_snowshoe':
@@ -212,6 +252,8 @@ export function corridorIdsForAssignments(
       found.add('malangen');
     } else if (lower.includes('hill') || lower.includes('tverrfjell') || lower.includes('rundfjell')) {
       found.add('kvaloya');
+    } else if (lower.includes('storelva') || lower.includes('ski') || lower.includes('snowshoe')) {
+      found.add('storelva');
     }
   }
   return ALL_ROAD_CORRIDOR_IDS.filter((id) => found.has(id));

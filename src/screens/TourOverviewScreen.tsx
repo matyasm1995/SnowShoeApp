@@ -873,7 +873,7 @@ export function TourOverviewScreen() {
         </Pressable>
       ) : null}
 
-      {/* 7b. Live Statens vegvesen Driving Corridor Status (Kvaløya / Malangen / Lyngen) */}
+      {/* 7b. Live Statens vegvesen Driving Corridor Status (Storelva / Kvaløya / Malangen / Lyngen) */}
       <TourRoadStatusBanner routeId={activeRoute.id} />
 
       {/* 8. Lyngen Loop Companion OR GPS Tracking & GPX Export */}

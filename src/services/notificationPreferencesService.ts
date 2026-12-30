@@ -110,12 +110,13 @@ export function summarizeNotificationPreferences(
   if (prefs.eveningDispatch) parts.push('Evening');
   if (prefs.tripReportReminders) parts.push('Reports');
 
+  const delaySuffix = roadPrefs.includeOpenRoadIncidents ? ' + Delays' : ' (Closures)';
   if (roadPrefs.manualCorridors.length >= 3) {
-    parts.push('Road (All)');
+    parts.push(`Road (All${delaySuffix})`);
   } else if (roadPrefs.autoAssignedTour) {
-    parts.push('Road (Auto)');
+    parts.push(`Road (Auto${delaySuffix})`);
   } else if (roadPrefs.manualCorridors.length > 0) {
-    parts.push(`Road (${roadPrefs.manualCorridors.length})`);
+    parts.push(`Road (${roadPrefs.manualCorridors.length}${delaySuffix})`);
   }
 
   return parts.length > 0 ? parts.join(' · ') : 'All notifications paused';

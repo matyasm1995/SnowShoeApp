@@ -445,13 +445,15 @@ function AppShell() {
     if (data.type === 'road_status') {
       const cid = typeof data.corridorId === 'string' ? data.corridorId : '';
       const spotId =
-        cid === 'malangen'
-          ? 'coffee-malangen'
-          : cid === 'lyngen'
-            ? 'lyngen-fjord'
-            : cid === 'kvaloya'
-              ? 'tverrfjellet'
-              : undefined;
+        cid === 'storelva'
+          ? 'storelva'
+          : cid === 'malangen'
+            ? 'coffee-hike'
+            : cid === 'lyngen'
+              ? 'lyngseidet'
+              : cid === 'kvaloya'
+                ? 'tverrfjellet'
+                : undefined;
       navRef.navigate('MainTabs', {
         screen: 'Weather',
         params: spotId ? { spotId } : undefined,

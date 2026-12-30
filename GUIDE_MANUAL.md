@@ -121,7 +121,8 @@ Available on **Android** for **Tverrfjellet**, **Rundfjellet**, and **Fatbike (T
   - **Tverrfjellet** (Bottom 105m + Top 524m, avalanche & bridge alerts)
   - **Rundfjellet** (Bottom 10m + Top 472m, avalanche & bridge alerts)
   - **Coffee Hike** (Malangen / Tove's Tradisjonsmat)
-  - **Charlottenlund** (Ski, Fatbike, Easy Snowshoe & Campfire)
+  - **Storelva Ski Stadium** (Ski, Easy & HG Snowshoe, Cruise Ski — 20 min drive, 25 min wrap-up, bridge & Vegvesen alerts)
+  - **Charlottenlund** (Fatbike & 0-tour shop default)
   - **Kvaløya Bridge** (Sandnessundbrua Fv862 deck at 41m)
   - **`+ Add` (Custom Weather Points):** Add any scouting spot by **Name**, **Use Current GPS**, or **Quick Paste** (coordinates or a Google Maps link) + optional elevation. Long-press a custom pill or use **Edit** to update or delete it.
 - **9-Day Forecast Timeline:**

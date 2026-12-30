@@ -1,0 +1,5 @@
+{
+  "name": "TO Guides",
+  "description": "Cross-platform guiding app for Tromsø Outdoor with live schedule sync, mountain weather & road alerts, roster management, trail tracking, and field guide.",
+  "requestFramePermissions": []
+}

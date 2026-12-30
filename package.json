@@ -4,7 +4,10 @@
   "private": true,
   "main": "index.js",
   "scripts": {
-    "start": "expo start",
+    "dev": "node server.mjs",
+    "build": "npm run build:web",
+    "start": "node server.mjs",
+    "expo": "expo start",
     "android": "expo start --android",
     "web": "expo start --web",
     "build:web": "expo export --platform web && node scripts/patch-web-pwa.js",

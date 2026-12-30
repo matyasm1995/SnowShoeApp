@@ -9,6 +9,14 @@ import {
 } from '../data/roadRoutes';
 import type { GuideProfile } from './googleSheetsService';
 import { loadJson, saveJson } from './persistence';
+import {
+  buildFallbackPointGeometry,
+  classifyVegvesenSituation,
+  type RoadAlertCategory,
+  type RoadAlertLevel,
+} from '../utils/roadAlertClassifier';
+
+export type { RoadAlertCategory, RoadAlertLevel };
 
 const VEGVESEN_WFS_DIRECT_URL =
   'https://ogckart-sn1.atlas.vegvesen.no/datex_3_1/ows?service=WFS&version=1.0.0&request=GetFeature&typeName=datex_3_1:SituationSimple&outputFormat=application/json&bbox=18.2,69.1,20.6,69.9,EPSG:4326';
@@ -21,7 +29,6 @@ const REQUEST_TIMEOUT_MS = 12000;
 const ROUTE_MATCH_THRESHOLD_M = 180;
 const FERRY_MATCH_THRESHOLD_M = 2500;
 
-export type RoadAlertLevel = 'critical' | 'warning' | 'roadwork';
 export type CorridorOverallLevel = 'open' | 'roadwork' | 'warning' | 'critical';
 
 export interface RoadAlertItem {
@@ -29,6 +36,8 @@ export interface RoadAlertItem {
   version: number;
   corridorId: RoadCorridorId;
   level: RoadAlertLevel;
+  category: RoadAlertCategory;
+  isRoadOpen: boolean;
   badge: string;
   roadLabel: string;
   location: string;
@@ -59,11 +68,14 @@ export interface RoadAlertPreferences {
   autoAssignedTour: boolean;
   /** Manually enabled driving corridors (receive push notifications every day) */
   manualCorridors: RoadCorridorId[];
+  /** Also send push alerts for open-road accidents, broken-down vehicles, lane closures, and delays */
+  includeOpenRoadIncidents: boolean;
 }
 
 export const DEFAULT_ROAD_ALERT_PREFERENCES: RoadAlertPreferences = {
   autoAssignedTour: true,
   manualCorridors: [],
+  includeOpenRoadIncidents: true,
 };
 
 type PrefListener = (prefs: RoadAlertPreferences) => void;
@@ -84,10 +96,14 @@ function normalizeRoadAlertPrefs(raw: Partial<RoadAlertPreferences> | null | und
     typeof raw.autoAssignedTour === 'boolean'
       ? raw.autoAssignedTour
       : DEFAULT_ROAD_ALERT_PREFERENCES.autoAssignedTour;
+  const includeOpenRoadIncidents =
+    typeof raw.includeOpenRoadIncidents === 'boolean'
+      ? raw.includeOpenRoadIncidents
+      : DEFAULT_ROAD_ALERT_PREFERENCES.includeOpenRoadIncidents;
   const manualSet = new Set<RoadCorridorId>();
   if (Array.isArray(raw.manualCorridors)) {
     for (const item of raw.manualCorridors) {
-      if (item === 'kvaloya' || item === 'malangen' || item === 'lyngen') {
+      if (item === 'storelva' || item === 'kvaloya' || item === 'malangen' || item === 'lyngen') {
         manualSet.add(item);
       }
     }
@@ -95,6 +111,7 @@ function normalizeRoadAlertPrefs(raw: Partial<RoadAlertPreferences> | null | und
   return {
     autoAssignedTour,
     manualCorridors: ALL_ROAD_CORRIDOR_IDS.filter((id) => manualSet.has(id)),
+    includeOpenRoadIncidents,
   };
 }
 
@@ -177,6 +194,9 @@ interface RawVegvesenProperties {
   roadNumber?: string;
   locationDescription?: string;
   description?: string;
+  impactNumberOfLanes?: number | string;
+  coordinatesForDisplayLatitude?: number | string;
+  coordinatesForDisplayLongitude?: number | string;
   activePeriodAtLastUpdate?: number | string;
   numPeriods?: number | string;
   activePeriods?: string;
@@ -199,6 +219,7 @@ interface MergedVegvesenSituation {
   roadNumber: string;
   locationDescription: string;
   description: string;
+  impactNumberOfLanes: number;
   activeNowFlag: boolean;
   numPeriods: number;
   startTime: string;
@@ -385,107 +406,27 @@ function classifyMergedSituation(
   nowMs: number
 ): RoadAlertItem {
   const isActiveNow = computeIsActiveNow(sit, nowMs);
-  const typesLower = Array.from(sit.situationTypes).join(' ').toLowerCase();
-  const secsLower = Array.from(sit.secondaryTypes).join(' ').toLowerCase();
-  const textLower = `${sit.locationDescription} ${sit.description}`.toLowerCase();
-  const combined = `${typesLower} ${secsLower} ${textLower}`;
-
-  const startMs = sit.startTime ? Date.parse(sit.startTime) : Number.NaN;
-  const endMs = sit.endTime ? Date.parse(sit.endTime) : Number.NaN;
-  const durationDays =
-    Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs
-      ? (endMs - startMs) / 86400000
-      : 0;
-
-  const isMaintenanceOnly =
-    sit.situationTypes.has('MaintenanceWorks') &&
-    !sit.situationTypes.has('WeatherRelatedRoadConditions') &&
-    !sit.situationTypes.has('EnvironmentalObstruction') &&
-    !sit.situationTypes.has('Accident') &&
-    !sit.situationTypes.has('TransitInformation');
-
-  const isFerry =
-    sit.situationTypes.has('TransitInformation') ||
-    secsLower.includes('ferry') ||
-    /\b(ferje|ferge)\b/.test(textLower);
-
-  const isConvoy = /\b(kolonne|kolonnekjøring|convoy)\b/.test(combined);
-  const isAvalancheOrSlide =
-    sit.situationTypes.has('EnvironmentalObstruction') ||
-    /\b(skred|snøskred|jordskred|steinskred|steinsprang|ras|landslips|rockfalls|avalanches|utglidning)\b/.test(
-      combined
-    );
-  const isAccident =
-    sit.situationTypes.has('Accident') ||
-    sit.situationTypes.has('VehicleObstruction') ||
-    /\b(ulykke|trafikkuhell|kjøretøy stanset|berging)\b/.test(combined);
-  const isWeatherHazard =
-    sit.situationTypes.has('WeatherRelatedRoadConditions') ||
-    /\b(uvær|snøfokk|sterk vind|glatt|isete|slippery|redusert sikt)\b/.test(combined);
-  const isRoadClosed =
-    secsLower.includes('roadclosed') ||
-    secsLower.includes('closedpermanentlyforthewinter') ||
-    /\b(vegen er stengt|veg stengt|stengt på grunn av|midlertidig stengt)\b/.test(textLower);
-  const isHeavyVehicleOnlyClosure = /\b(totalvekt større enn|over 3,5 tonn)\b/.test(textLower);
-  const isShortClosureOrManual =
-    secsLower.includes('intermittentshorttermclosures') ||
-    secsLower.includes('blastingwork') ||
-    /\b(stengt sporadisk|stengt i periode|sprengning)\b/.test(textLower);
-
-  let level: RoadAlertLevel = 'roadwork';
-  let badge = 'ROADWORKS';
-
-  if (isFerry) {
-    const isCancelled = /\b(innstilt|kanseller|stengt)\b/.test(textLower);
-    if (isCancelled) {
-      level = isActiveNow ? 'critical' : 'warning';
-      badge = isActiveNow ? 'FERRY CANCELLED' : 'FERRY SCHEDULED';
-    } else {
-      level = 'warning';
-      badge = 'FERRY NOTICE';
-    }
-  } else if (isAvalancheOrSlide) {
-    level = isRoadClosed || sit.severityRank >= 3 ? 'critical' : 'warning';
-    badge = isRoadClosed ? 'CLOSED · SLIDE' : 'SLIDE / ROCKFALL';
-  } else if (isConvoy) {
-    level = isActiveNow ? 'critical' : 'warning';
-    badge = 'CONVOY DRIVING';
-  } else if (isAccident && isActiveNow) {
-    level = isRoadClosed || sit.severityRank >= 3 ? 'critical' : 'warning';
-    badge = isRoadClosed ? 'CLOSED · ACCIDENT' : 'ACCIDENT';
-  } else if (isRoadClosed && !isHeavyVehicleOnlyClosure) {
-    if (!isActiveNow) {
-      // Overnight / future scheduled tunnel maintenance closure
-      level = 'roadwork';
-      badge = 'SCHEDULED CLOSURE';
-    } else if (isMaintenanceOnly && durationDays > 30) {
-      // Multi-month planned urban construction with established local detour (e.g. Sentrumstangenten)
-      level = 'roadwork';
-      badge = 'PLANNED DETOUR';
-    } else {
-      level = 'critical';
-      badge = isWeatherHazard ? 'CLOSED · WEATHER' : 'ROAD CLOSED';
-    }
-  } else if (isWeatherHazard && isActiveNow) {
-    level = 'warning';
-    badge = 'WEATHER / ROAD';
-  } else if (isShortClosureOrManual && isActiveNow) {
-    level = 'warning';
-    badge = 'SHORT CLOSURES';
-  } else if (!isActiveNow) {
-    level = 'roadwork';
-    badge = 'SCHEDULED WORK';
-  } else {
-    level = 'roadwork';
-    badge = 'ROADWORKS';
-  }
+  const classified = classifyVegvesenSituation({
+    situationTypes: sit.situationTypes,
+    secondaryTypes: sit.secondaryTypes,
+    roadNumber: sit.roadNumber,
+    locationDescription: sit.locationDescription,
+    description: sit.description,
+    severityRank: sit.severityRank,
+    isActiveNow,
+    startTimeIso: sit.startTime,
+    endTimeIso: sit.endTime,
+    impactNumberOfLanes: sit.impactNumberOfLanes,
+  });
 
   return {
     situationId: sit.situationId,
     version: sit.version,
     corridorId,
-    level,
-    badge,
+    level: classified.level,
+    category: classified.category,
+    isRoadOpen: classified.isRoadOpen,
+    badge: classified.badge,
     roadLabel: formatRoadLabel(sit.roadNumber),
     location: cleanVegvesenText(sit.locationDescription || formatRoadLabel(sit.roadNumber)),
     description: cleanVegvesenText(sit.description || 'Traffic notice from Statens vegvesen.'),
@@ -591,6 +532,7 @@ export function parseVegvesenRoadSnapshot(
     if (!sid) continue;
 
     let merged = bySituationId.get(sid);
+    const laneImpact = Math.max(0, Number(props.impactNumberOfLanes) || 0);
     if (!merged) {
       merged = {
         situationId: sid,
@@ -601,6 +543,7 @@ export function parseVegvesenRoadSnapshot(
         roadNumber: String(props.roadNumber || '').trim().toUpperCase(),
         locationDescription: String(props.locationDescription || '').trim(),
         description: String(props.description || '').trim(),
+        impactNumberOfLanes: laneImpact,
         activeNowFlag: Number(props.activePeriodAtLastUpdate) === 1,
         numPeriods: Number(props.numPeriods) || 0,
         startTime: String(props.startTime || '').trim(),
@@ -612,6 +555,7 @@ export function parseVegvesenRoadSnapshot(
     } else {
       merged.version = Math.max(merged.version, Number(props.version) || 1);
       merged.severityRank = Math.max(merged.severityRank, severityToRank(props.severity));
+      merged.impactNumberOfLanes = Math.max(merged.impactNumberOfLanes, laneImpact);
       if (Number(props.activePeriodAtLastUpdate) === 1) merged.activeNowFlag = true;
       merged.numPeriods = Math.max(merged.numPeriods, Number(props.numPeriods) || 0);
       if (!merged.roadNumber && props.roadNumber) {
@@ -636,6 +580,14 @@ export function parseVegvesenRoadSnapshot(
     }
     if (feat.geometry) {
       merged.geometries.push(feat.geometry);
+    } else {
+      const fallbackGeom = buildFallbackPointGeometry(
+        props.coordinatesForDisplayLatitude,
+        props.coordinatesForDisplayLongitude
+      );
+      if (fallbackGeom) {
+        merged.geometries.push(fallbackGeom);
+      }
     }
   }
 
