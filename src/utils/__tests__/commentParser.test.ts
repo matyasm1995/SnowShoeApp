@@ -93,14 +93,25 @@ describe('commentParser', () => {
     expect(res[4]).toMatchObject({ name: 'Lina', height: '168 cm', weight: '72.5-75 kg', bootSize: '40' });
     expect(res[5]).toMatchObject({ name: 'Jonas', height: '180 cm', weight: '75-80 kg', bootSize: '43' });
     expect(res[6]).toMatchObject({ name: 'Emma', height: '165 cm', weight: '70-75 kg', bootSize: '39' });
-    expect(res[7]).toMatchObject({ name: 'Noah', height: '182 cm', weight: '68-72 kg', bootSize: '44' });
+    expect(res[7]).toMatchObject({ name: 'Noah', height: '182 cm', weight: '68-73 kg', bootSize: '44' });
   });
 
-  it('parses bare and explicit height ranges', () => {
-    const res = parseGuestsFromComment('Alex 165-170 70 42\nMaja h: 170/175 65 40\nLeo 160–165 cm 60 39');
-    expect(res).toHaveLength(3);
+  it('parses bare and explicit height ranges including meters', () => {
+    const res = parseGuestsFromComment(
+      'Alex 165-170 70 42\nMaja h: 170/175 65 40\nLeo 160–165 cm 60 39\nNora 1,65-1,75m 62 38\nOle h: 1.80 m 78 44'
+    );
+    expect(res).toHaveLength(5);
     expect(res[0]).toMatchObject({ name: 'Alex', height: '165-170 cm', weight: '70 kg', bootSize: '42' });
     expect(res[1]).toMatchObject({ name: 'Maja', height: '170-175 cm', weight: '65 kg', bootSize: '40' });
     expect(res[2]).toMatchObject({ name: 'Leo', height: '160-165 cm', weight: '60 kg', bootSize: '39' });
+    expect(res[3]).toMatchObject({ name: 'Nora', height: '165-175 cm', weight: '62 kg', bootSize: '38' });
+    expect(res[4]).toMatchObject({ name: 'Ole', height: '180 cm', weight: '78 kg', bootSize: '44' });
+  });
+
+  it('disambiguates <=52 kg bare weight ranges when a smaller shoe size is present', () => {
+    const res = parseGuestsFromComment('Anna 160 45-50 38\nKid 150 40-45 EU 36');
+    expect(res).toHaveLength(2);
+    expect(res[0]).toMatchObject({ name: 'Anna', height: '160 cm', weight: '45-50 kg', bootSize: '38' });
+    expect(res[1]).toMatchObject({ name: 'Kid', height: '150 cm', weight: '40-45 kg', bootSize: '36' });
   });
 });

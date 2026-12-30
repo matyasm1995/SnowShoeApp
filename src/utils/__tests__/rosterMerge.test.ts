@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildSharedRosterKey,
   mergeSharedGuests,
+  sortGuestsByCommentOrder,
   type SyncableGuest,
 } from '../rosterMerge';
 
@@ -81,5 +82,27 @@ describe('rosterMerge', () => {
     expect(merged).toHaveLength(1);
     expect(merged[0]!.deleted).toBe(true);
     expect(merged[0]!.updatedAt).toBe(300);
+  });
+
+  it('sorts guests to match comment order while keeping extra manual guests afterward', () => {
+    const synced = [
+      makeGuest({ id: '2', name: 'Rhina' }),
+      makeGuest({ id: '3', name: 'Mike' }),
+      makeGuest({ id: 'm1', name: 'Walk-in Guest' }),
+      makeGuest({ id: '1', name: 'Agnes' }),
+      makeGuest({ id: 'm2', name: 'Late Joiner' }),
+    ];
+
+    const ordered = sortGuestsByCommentOrder(synced, ['Agnes', 'Rhina', 'Mike']);
+    expect(ordered.map((g) => g.name)).toEqual([
+      'Agnes',
+      'Rhina',
+      'Mike',
+      'Walk-in Guest',
+      'Late Joiner',
+    ]);
+
+    const unmatched = sortGuestsByCommentOrder(synced, ['Someone Else']);
+    expect(unmatched).toBe(synced);
   });
 });

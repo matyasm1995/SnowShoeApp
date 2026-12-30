@@ -101,7 +101,24 @@ function extractExplicitMetrics(text: string): {
     }
   }
 
-  // 2. Explicit cm / h: height (including ranges like 165-170 cm, h: 170/175)
+  // 2a. Explicit meter heights / ranges (e.g. 1,65-1,75m, 1.80 m, h: 1,65-1,75 m)
+  const meterRegex =
+    /(?:\b(?:h|height)[:\s]*)?\b([12][.,]\d{1,2})(?:\s*[-–/]\s*([12][.,]\d{1,2}))?\s*m\b/gi;
+  const toCmFromMeters = (raw: string): number | null => {
+    const v = parseFloat(normalizeDecimal(raw));
+    return Number.isFinite(v) && v >= 1.2 && v <= 2.3 ? Math.round(v * 100) : null;
+  };
+  for (const m of clean.matchAll(meterRegex)) {
+    if (!m[1]) continue;
+    const h1 = toCmFromMeters(m[1]);
+    const h2 = m[2] ? toCmFromMeters(m[2]) : null;
+    if (h1 !== null && (!m[2] || h2 !== null)) {
+      heights.push(h2 !== null ? `${h1}-${h2} cm` : `${h1} cm`);
+      clean = clean.replace(m[0], ' ');
+    }
+  }
+
+  // 2b. Explicit cm / h: height (including ranges like 165-170 cm, h: 170/175)
   const cmRegex =
     /\b(?:h|height)[:\s]*((?:1[2-9]\d|2[0-2]\d)(?:[.,]\d+)?)(?:\s*[-–/]\s*((?:1[2-9]\d|2[0-2]\d)(?:[.,]\d+)?))?\s*(?:cm)?\b|\b((?:1[2-9]\d|2[0-2]\d)(?:[.,]\d+)?)(?:\s*[-–/]\s*((?:1[2-9]\d|2[0-2]\d)(?:[.,]\d+)?))?\s*cm\b/gi;
   for (const m of clean.matchAll(cmRegex)) {
@@ -126,7 +143,7 @@ function extractExplicitMetrics(text: string): {
       const isLbs = /lbs?/i.test(m[0]);
       const fmt = (raw: string) => {
         const norm = normalizeDecimal(raw);
-        return isLbs ? String(Math.round(parseFloat(norm) * 0.453)) : norm;
+        return isLbs ? String(Math.round(parseFloat(norm) * 0.453592)) : norm;
       };
       const finalKg = second ? `${fmt(first)}-${fmt(second)}` : fmt(first);
       weights.push(`${finalKg} kg`);
@@ -182,18 +199,27 @@ function extractBareMetrics(
   }
 
   // 1b. Bare shoe ranges including half sizes like "37-38", "43/44", "42,5/43", "41.5-42"
-  const rangeShoeRegex =
-    /\b((?:2[5-9]|3[0-9]|4[0-9]|5[0-2])(?:[.,]5)?)\s*[-–/]\s*((?:2[5-9]|3[0-9]|4[0-9]|5[0-2])(?:[.,]5)?)\b/g;
-  for (const m of scan.matchAll(rangeShoeRegex)) {
-    if (m[1] && m[2]) {
-      shoes.push(`${normalizeDecimal(m[1])}-${normalizeDecimal(m[2])}`);
-      clean = clean.replace(m[0], ' ');
-      scan = scan.replace(m[0], ' ');
+  let bareShoeRangeLow: number | null = null;
+  let bareShoeRangeText: string | null = null;
+  if (shoes.length === 0) {
+    const rangeShoeRegex =
+      /\b((?:2[5-9]|3[0-9]|4[0-9]|5[0-2])(?:[.,]5)?)\s*[-–/]\s*((?:2[5-9]|3[0-9]|4[0-9]|5[0-2])(?:[.,]5)?)\b/g;
+    for (const m of scan.matchAll(rangeShoeRegex)) {
+      if (m[1] && m[2]) {
+        const d1 = normalizeDecimal(m[1]);
+        const d2 = normalizeDecimal(m[2]);
+        bareShoeRangeText = `${d1}-${d2}`;
+        bareShoeRangeLow = parseFloat(d1);
+        shoes.push(bareShoeRangeText);
+        clean = clean.replace(m[0], ' ');
+        scan = scan.replace(m[0], ' ');
+        break;
+      }
     }
   }
 
   // 1c. Bare weight ranges like "75-80", "75/80", "72,5-75", "50-55"
-  // At least one bound must exceed 52 so EU shoe ranges (25–52) are never misread as weight.
+  // When no shoe size is already known, at least one bound must exceed 52 so EU shoe ranges (25–52) stay shoes.
   const rangeWeightRegex = /\b(\d{2,3}(?:[.,]\d)?)\s*[-–/]\s*(\d{2,3}(?:[.,]\d)?)\b/g;
   for (const m of scan.matchAll(rangeWeightRegex)) {
     if (m[1] && m[2]) {
@@ -201,12 +227,13 @@ function extractBareMetrics(
       const d2 = normalizeDecimal(m[2]);
       const v1 = parseFloat(d1);
       const v2 = parseFloat(d2);
+      const passesShoeGuard = v1 > 52 || v2 > 52 || existing.shoes.length > 0;
       if (
         v1 >= 30 &&
         v1 <= 160 &&
         v2 >= 30 &&
         v2 <= 160 &&
-        (v1 > 52 || v2 > 52) &&
+        passesShoeGuard &&
         Math.abs(v1 - v2) <= 30 &&
         weights.length === 0
       ) {
@@ -271,10 +298,22 @@ function extractBareMetrics(
       }
     }
 
-    // Next remaining -> weight
+    // Next remaining -> weight (or swap with bare shoe range if this single number is a smaller shoe size)
     if (weights.length === 0 && remaining.length > 0) {
       const wCand = remaining[0];
-      if (wCand && wCand.val >= 30 && wCand.val <= 150) {
+      if (
+        wCand &&
+        wCand.isShoeCandidate &&
+        bareShoeRangeText !== null &&
+        bareShoeRangeLow !== null &&
+        shoes.length === 1 &&
+        shoes[0] === bareShoeRangeText &&
+        wCand.val < bareShoeRangeLow
+      ) {
+        shoes[0] = wCand.display;
+        weights.push(`${bareShoeRangeText} kg`);
+        clean = clean.replace(new RegExp(`\\b${escapeRegex(wCand.raw)}\\b`), ' ');
+      } else if (wCand && wCand.val >= 30 && wCand.val <= 150) {
         weights.push(`${wCand.display} kg`);
         clean = clean.replace(new RegExp(`\\b${escapeRegex(wCand.raw)}\\b`), ' ');
       }

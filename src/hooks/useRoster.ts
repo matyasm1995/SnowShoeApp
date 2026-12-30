@@ -481,7 +481,7 @@ export function useRoster(
         addedCount++;
       }
 
-      const updatedList = [...toAdd, ...next];
+      const updatedList = [...next, ...toAdd];
       publishKeyUpdate(targetKey, updatedList);
       setLoadedState({ key: targetKey, guests: updatedList });
       void saveJson(targetKey, updatedList);
