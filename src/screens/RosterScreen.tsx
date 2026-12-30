@@ -62,8 +62,14 @@ import {
   type ManifestGuest,
   type ManifestTourSheet,
 } from '../utils/iticketManifestParser';
-import { buildSharedRosterKey } from '../utils/rosterMerge';
-import { calculateClassicSkiSizing } from '../utils/skiSizing';
+import {
+  buildSharedRosterKey,
+  sortGuestsByCommentOrder,
+} from '../utils/rosterMerge';
+import {
+  calculateClassicSkiSizing,
+  getSuspiciousWeightWarning,
+} from '../utils/skiSizing';
 
 type RosterRouteParams = { companyTourId?: string; ts?: number } | undefined;
 
@@ -284,6 +290,15 @@ export function RosterScreen() {
   const autoFillCandidates = useMemo(
     () => filterAutoFillCandidates(parsedCandidates),
     [parsedCandidates]
+  );
+
+  const displayedGuests = useMemo(
+    () =>
+      sortGuestsByCommentOrder(
+        roster.guests,
+        parsedCandidates.map((c) => c.name)
+      ),
+    [roster.guests, parsedCandidates]
   );
 
   const unimportedCandidates = useMemo(() => {
@@ -1005,7 +1020,7 @@ export function RosterScreen() {
           </Text>
         ) : (
           <View style={styles.guestList}>
-            {roster.guests
+            {displayedGuests
               .filter((guest) => {
                 if (!isDoubleDeparture || guideFilter === 'all') return true;
                 if (guideFilter === 'unassigned') return !guest.assignedGuide;
@@ -1047,6 +1062,13 @@ export function RosterScreen() {
                 isSkiTour && pax === 1
                   ? calculateClassicSkiSizing(guest.height, guest.weight)
                   : null;
+              const weightWarning =
+                pax === 1
+                  ? getSuspiciousWeightWarning(guest.height, guest.weight)
+                  : null;
+              const hasMemberWeightWarning =
+                pax > 1 &&
+                members.some((m) => Boolean(getSuspiciousWeightWarning(m.height, m.weight)));
 
               const formatCmValue = (
                 customRaw: string | undefined,
@@ -1154,6 +1176,19 @@ export function RosterScreen() {
                           <Text style={styles.skiSizingText} numberOfLines={1}>
                             Skis/Poles: {memberSkiSummaries.join(' · ')}
                           </Text>
+                        ) : null}
+                        {weightWarning ? (
+                          <View style={styles.medPill}>
+                            <Text style={styles.medPillText} numberOfLines={1}>
+                              Check kg/lbs? ({weightWarning.weightKg} lbs ≈ {weightWarning.possibleKgFromLbs} kg)
+                            </Text>
+                          </View>
+                        ) : hasMemberWeightWarning ? (
+                          <View style={styles.medPill}>
+                            <Text style={styles.medPillText} numberOfLines={1}>
+                              Check kg/lbs? (unusually high weight)
+                            </Text>
+                          </View>
                         ) : null}
                         {guest.medicalNotes ? (
                           <View style={styles.medPill}>
@@ -1367,6 +1402,16 @@ export function RosterScreen() {
                               </Text>
                             </View>
                           ) : null}
+                          {weightWarning ? (
+                            <View style={styles.mismatchBanner}>
+                              <Text style={styles.mismatchText}>
+                                Check kg/lbs: {weightWarning.weightKg} kg looks high for{' '}
+                                {weightWarning.heightCm} cm (BMI {weightWarning.bmi}). If{' '}
+                                {weightWarning.weightKg} was lbs, that’s ~
+                                {weightWarning.possibleKgFromLbs} kg.
+                              </Text>
+                            </View>
+                          ) : null}
                         </>
                       ) : (
                         <View style={styles.membersSection}>
@@ -1393,6 +1438,10 @@ export function RosterScreen() {
                             const memberSki = isSkiTour
                               ? calculateClassicSkiSizing(member.height, member.weight)
                               : null;
+                            const memberWeightWarning = getSuspiciousWeightWarning(
+                              member.height,
+                              member.weight
+                            );
                             const mSkiDisp =
                               (member.skiLength || '').trim() ||
                               (memberSki ? `~${memberSki.skiCm}` : '');
@@ -1479,6 +1528,16 @@ export function RosterScreen() {
                                         placeholder={memberSki ? `~${memberSki.poleCm}` : 'cm'}
                                       />
                                     </View>
+                                  </View>
+                                ) : null}
+                                {memberWeightWarning ? (
+                                  <View style={styles.mismatchBanner}>
+                                    <Text style={styles.mismatchText}>
+                                      Check kg/lbs: {memberWeightWarning.weightKg} kg looks high for{' '}
+                                      {memberWeightWarning.heightCm} cm (BMI {memberWeightWarning.bmi}). If{' '}
+                                      {memberWeightWarning.weightKg} was lbs, that’s ~
+                                      {memberWeightWarning.possibleKgFromLbs} kg.
+                                    </Text>
                                   </View>
                                 ) : null}
                               </View>

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   calculateClassicSkiSizing,
+  getSuspiciousWeightWarning,
   parseHeightCm,
   parseWeightKg,
 } from '../skiSizing';
@@ -66,5 +67,18 @@ describe('skiSizing', () => {
       skiCm: 170,
       poleCm: 130,
     });
+  });
+
+  it('flags unusually high weights that may have been entered in lbs', () => {
+    expect(getSuspiciousWeightWarning('168 cm', '110 kg')).toEqual({
+      heightCm: 168,
+      weightKg: 110,
+      possibleKgFromLbs: 50,
+      bmi: 39,
+    });
+    expect(getSuspiciousWeightWarning('163 cm', '75-80 kg')).toBeNull();
+    expect(getSuspiciousWeightWarning('184 cm', '95 kg')).toBeNull();
+    expect(getSuspiciousWeightWarning('168 cm', '110 lbs')).toBeNull();
+    expect(getSuspiciousWeightWarning('168 cm', '')).toBeNull();
   });
 });

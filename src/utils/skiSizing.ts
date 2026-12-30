@@ -146,3 +146,43 @@ export function calculateClassicSkiSizing(
     poleCm,
   };
 }
+
+export interface WeightUnitWarning {
+  heightCm: number;
+  weightKg: number;
+  possibleKgFromLbs: number;
+  bmi: number;
+}
+
+/**
+ * Flags weights that are unusually high for the guest's height (BMI >= 35)
+ * when interpreting the same number as lbs yields a plausible weight (>= 35 kg),
+ * e.g. 168 cm / "110 kg" (BMI 39.0) where 110 lbs ≈ 50 kg.
+ * Returns null if explicit lbs were already converted to a normal kg value.
+ */
+export function getSuspiciousWeightWarning(
+  heightRaw: string,
+  weightRaw: string
+): WeightUnitWarning | null {
+  if (/\b(?:lb|lbs|pound|pounds)\b/i.test(String(weightRaw || ''))) {
+    return null;
+  }
+  const heightCm = parseHeightCm(heightRaw);
+  const weightKg = parseWeightKg(weightRaw);
+  if (heightCm === null || weightKg === null) return null;
+
+  const heightM = heightCm / 100;
+  const bmi = weightKg / (heightM * heightM);
+  const possibleKgFromLbs = Math.round(weightKg * 0.453592);
+
+  if (bmi >= 35 && possibleKgFromLbs >= 35) {
+    return {
+      heightCm,
+      weightKg,
+      possibleKgFromLbs,
+      bmi: Math.round(bmi * 10) / 10,
+    };
+  }
+  return null;
+}
+

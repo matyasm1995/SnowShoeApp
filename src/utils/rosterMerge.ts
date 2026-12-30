@@ -163,3 +163,53 @@ export function mergeSharedGuests(
 
   return Array.from(byId.values());
 }
+
+/**
+ * Keeps guests matching a Sheet comment list in the exact order they appear in
+ * the comment, placing any extra/manual guests afterward in their existing order.
+ * Returns the original array unchanged when no guest matches.
+ */
+export function sortGuestsByCommentOrder<T extends { name: string }>(
+  guests: readonly T[],
+  orderedNames: readonly string[]
+): T[] {
+  if (guests.length <= 1 || orderedNames.length === 0) {
+    return guests as T[];
+  }
+
+  const orderByName = new Map<string, number>();
+  for (const rawName of orderedNames) {
+    const key = normalizeGuestNameKey(rawName);
+    if (key && !orderByName.has(key)) {
+      orderByName.set(key, orderByName.size);
+    }
+  }
+  if (orderByName.size === 0) {
+    return guests as T[];
+  }
+
+  let hasMatch = false;
+  const decorated = guests.map((guest, originalIdx) => {
+    const commentIdx = orderByName.get(normalizeGuestNameKey(guest.name));
+    if (commentIdx !== undefined) {
+      hasMatch = true;
+    }
+    return { guest, originalIdx, commentIdx };
+  });
+
+  if (!hasMatch) {
+    return guests as T[];
+  }
+
+  decorated.sort((a, b) => {
+    if (a.commentIdx !== undefined && b.commentIdx !== undefined) {
+      return a.commentIdx - b.commentIdx || a.originalIdx - b.originalIdx;
+    }
+    if (a.commentIdx !== undefined) return -1;
+    if (b.commentIdx !== undefined) return 1;
+    return a.originalIdx - b.originalIdx;
+  });
+
+  return decorated.map((item) => item.guest);
+}
+
