@@ -560,7 +560,11 @@ export function ScheduleScreen() {
         cellNote: a.cellNote,
         comments: a.commentsList.map((c) => c.content).filter(Boolean),
         isDriverOnly: a.role === 'driver',
-        usesBridge: a.tourCategory === 'hill_hike',
+        usesBridge:
+          a.tourCategory === 'hill_hike' ||
+          a.tourCategory === 'coffee_snowshoe' ||
+          a.tourCategory === 'ski' ||
+          a.tourCategory === 'easy_snowshoe',
       })),
       isBaseDuty: dutyStatus.type === 'base',
       guideNotesColL: guideDayNotes?.text || guideDayNotes?.cellNote || null,

@@ -6,6 +6,7 @@ import {
   Platform,
   Pressable,
   StyleSheet,
+  Switch,
   Text,
   View,
 } from 'react-native';
@@ -138,18 +139,41 @@ function useRoadStatusState() {
   const toggleAutoAssigned = useCallback(() => {
     void updatePrefs(
       autoOnlyOn
-        ? { autoAssignedTour: false, manualCorridors: [] }
-        : { autoAssignedTour: true, manualCorridors: [] }
+        ? {
+            autoAssignedTour: false,
+            manualCorridors: [],
+            includeOpenRoadIncidents: prefs.includeOpenRoadIncidents,
+          }
+        : {
+            autoAssignedTour: true,
+            manualCorridors: [],
+            includeOpenRoadIncidents: prefs.includeOpenRoadIncidents,
+          }
     );
-  }, [autoOnlyOn, updatePrefs]);
+  }, [autoOnlyOn, prefs.includeOpenRoadIncidents, updatePrefs]);
 
   const toggleAllManual = useCallback(() => {
     void updatePrefs(
       allManualOn
-        ? { autoAssignedTour: false, manualCorridors: [] }
-        : { autoAssignedTour: false, manualCorridors: [...ALL_ROAD_CORRIDOR_IDS] }
+        ? {
+            autoAssignedTour: false,
+            manualCorridors: [],
+            includeOpenRoadIncidents: prefs.includeOpenRoadIncidents,
+          }
+        : {
+            autoAssignedTour: false,
+            manualCorridors: [...ALL_ROAD_CORRIDOR_IDS],
+            includeOpenRoadIncidents: prefs.includeOpenRoadIncidents,
+          }
     );
-  }, [allManualOn, updatePrefs]);
+  }, [allManualOn, prefs.includeOpenRoadIncidents, updatePrefs]);
+
+  const toggleIncludeOpenRoadIncidents = useCallback(() => {
+    void updatePrefs({
+      ...prefs,
+      includeOpenRoadIncidents: !prefs.includeOpenRoadIncidents,
+    });
+  }, [prefs, updatePrefs]);
 
   return {
     snapshot,
@@ -163,11 +187,13 @@ function useRoadStatusState() {
     reload,
     toggleAutoAssigned,
     toggleAllManual,
+    toggleIncludeOpenRoadIncidents,
   };
 }
 
 function RoadAlertNoticeRow({ item }: { item: RoadAlertItem }) {
   const palette = roadLevelPalette(item.level);
+  const showOpenRoadChip = item.isActiveNow && item.isRoadOpen && item.category === 'open_incident';
   return (
     <View
       style={[
@@ -182,9 +208,17 @@ function RoadAlertNoticeRow({ item }: { item: RoadAlertItem }) {
           </View>
           <Text style={styles.roadCodeText}>{item.roadLabel}</Text>
         </View>
-        <Text style={styles.activeTagText}>
-          {item.isActiveNow ? 'Active now' : 'Scheduled'}
-        </Text>
+        <View style={styles.noticeRightTags}>
+          {showOpenRoadChip ? (
+            <View style={styles.openRoadPill}>
+              <View style={styles.openRoadDot} />
+              <Text style={styles.openRoadPillText}>Open road</Text>
+            </View>
+          ) : null}
+          <Text style={styles.activeTagText}>
+            {item.isActiveNow ? 'Active now' : 'Scheduled'}
+          </Text>
+        </View>
       </View>
       <Text style={styles.noticeLocText}>{item.location}</Text>
       <Text style={styles.noticeDescText}>{item.description}</Text>
@@ -475,7 +509,7 @@ export function RoadStatusCard({ focusCorridorId = null }: RoadStatusCardProps) 
 }
 
 /**
- * Compact corridor strip for TourOverviewScreen (shown only for tours that leave Tromsøya).
+ * Compact corridor strip for TourOverviewScreen (shown for tours that leave Tromsøya, incl. Storelva Ski Stadium).
  */
 export function TourRoadStatusBanner({ routeId }: { routeId: string }) {
   const corridorId = corridorIdForRouteId(routeId);
@@ -568,21 +602,31 @@ export function TourRoadStatusBanner({ routeId }: { routeId: string }) {
 }
 
 /**
- * Simplified settings panel for SettingsScreen: Auto (Assigned Tour) or All Tours (tap again to turn off).
+ * Simplified settings panel for SettingsScreen: Auto (Assigned Tour) or All Tours (tap again to turn off),
+ * plus a separate switch for open-road accidents, broken-down vehicles, lane closures, and traffic delays.
  */
 export function RoadAlertSettingsCard() {
   const {
+    prefs,
     autoOnlyOn,
     allManualOn,
     toggleAutoAssigned,
     toggleAllManual,
+    toggleIncludeOpenRoadIncidents,
   } = useRoadStatusState();
 
-  const statusSummary = allManualOn
-    ? 'Monitoring all 3 routes: Kvaløya (Fv862), Malangen (Fv858), and Lyngen Loop.'
-    : autoOnlyOn
-      ? 'Automatically monitors the route for your assigned tour each day (Kvaløya, Malangen, or Lyngen).'
-      : 'Road push notifications are off. Tap either option above to enable.';
+  const routeAlertsOn = autoOnlyOn || allManualOn;
+  const openRoadOn = prefs.includeOpenRoadIncidents;
+
+  const statusSummary = !routeAlertsOn
+    ? 'Road push notifications are off. Tap either option above to enable.'
+    : allManualOn
+      ? `Monitoring all 3 routes (08:00–18:30 every 5 min) · ${
+          openRoadOn ? 'Closures + open-road delays.' : 'Closures & major disruptions only.'
+        }`
+      : `Monitoring your assigned tour route (08:00–18:30 every 5 min) · ${
+          openRoadOn ? 'Closures + open-road delays.' : 'Closures & major disruptions only.'
+        }`;
 
   return (
     <View style={[sharedStyles.card, styles.settingsCard]}>
@@ -591,7 +635,7 @@ export function RoadAlertSettingsCard() {
         <Text style={styles.settingsHeader}>VEGVESEN ROAD NOTIFICATIONS</Text>
       </View>
       <Text style={styles.settingsSub}>
-        Push alerts for road closures, convoy driving, slides, and Breivikeidet ferry disruptions from Fredrik Langes gate 14.
+        Push alerts between 08:00 and 18:30 for road closures, convoy driving, slides, and Breivikeidet ferry disruptions from Fredrik Langes gate 14.
       </Text>
 
       <View style={styles.notifPillsRow}>
@@ -645,6 +689,41 @@ export function RoadAlertSettingsCard() {
           </Text>
         </Pressable>
       </View>
+
+      <View style={styles.settingsDivider} />
+
+      <Pressable
+        accessibilityRole="switch"
+        accessibilityState={{ checked: openRoadOn, disabled: !routeAlertsOn }}
+        disabled={!routeAlertsOn}
+        onPress={toggleIncludeOpenRoadIncidents}
+        style={({ pressed }) => [
+          styles.openRoadToggleRow,
+          !routeAlertsOn && styles.toggleDisabled,
+          pressed && styles.pressed,
+        ]}
+      >
+        <View style={styles.openRoadIconWrap}>
+          <AlertTriangle
+            color={routeAlertsOn && openRoadOn ? colors.accentSoft : colors.textSecondary}
+            size={17}
+          />
+        </View>
+        <View style={styles.openRoadTextCol}>
+          <Text style={styles.openRoadTitle}>Accidents, Vehicles & Delays</Text>
+          <Text style={styles.openRoadSub}>
+            Also alert when roads stay open (broken-down cars, queuing, lane closures).
+          </Text>
+        </View>
+        <Switch
+          value={openRoadOn}
+          onValueChange={toggleIncludeOpenRoadIncidents}
+          disabled={!routeAlertsOn}
+          trackColor={{ false: '#27272A', true: colors.accent }}
+          thumbColor={openRoadOn ? '#FFFFFF' : '#A1A1AA'}
+          ios_backgroundColor="#27272A"
+        />
+      </Pressable>
 
       <Text style={styles.settingsStatusLine}>{statusSummary}</Text>
     </View>
@@ -914,7 +993,36 @@ const styles = StyleSheet.create({
   noticeBadgeRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 6,
+    flexShrink: 1,
+  },
+  noticeRightTags: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  openRoadPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 5,
+    backgroundColor: '#062415',
+    borderColor: '#14532D',
+    borderWidth: 1,
+  },
+  openRoadDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: colors.success,
+  },
+  openRoadPillText: {
+    color: colors.success,
+    fontSize: 9,
+    fontWeight: '800',
   },
   levelPill: {
     borderWidth: 1,
@@ -1040,6 +1148,44 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     fontSize: 13,
     fontWeight: '700',
+  },
+  settingsDivider: {
+    height: 1,
+    backgroundColor: colors.borderSubtle,
+  },
+  openRoadToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 2,
+    minHeight: 54,
+  },
+  toggleDisabled: {
+    opacity: 0.45,
+  },
+  openRoadIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: '#0E1116',
+    borderColor: colors.border,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  openRoadTextCol: {
+    flex: 1,
+    gap: 2,
+  },
+  openRoadTitle: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  openRoadSub: {
+    color: colors.textSecondary,
+    fontSize: 12,
+    lineHeight: 17,
   },
   settingsStatusLine: {
     color: colors.textSecondary,

@@ -112,7 +112,7 @@ export function TaxiOrderModal({
               <View style={styles.timingRow}>
                 <Text style={styles.timingLabel}>Pickup (return)</Text>
                 <Text style={styles.timingDetail}>
-                  20–25 min before tour end on Kvaløya · 10–15 min before on Tromsøya.
+                  20–25 min before tour end on Kvaløya (incl. Storelva) · 10–15 min before on Tromsøya.
                 </Text>
               </View>
 

@@ -66,10 +66,10 @@ export const GUIDE_MANUAL_SECTIONS: readonly ManualSection[] = [
     title: '5. Weather & Custom Points',
     summary: '9-day MET Norway forecasts, wind-chill, and scouting points.',
     items: [
-      'Top pills cover the 5 main operating locations: Tverrfjellet, Rundfjellet, Coffee Hike, Charlottenlund (all ski/fatbike/snowshoe trips), and Kvaløya Bridge.',
+      'Top pills cover the main operating locations: Storelva Ski Stadium (Ski, Easy & HG Snowshoe, Cruise Ski), Charlottenlund (Fatbike & shop default), Tverrfjellet, Rundfjellet, Coffee Hike, Kvaløya Bridge, Lyngseidet, and Breivikeidet Ferry.',
       'Tap "+ Add" to save custom weather spots using your current GPS or by pasting coordinates / a Google Maps link. Long-press a custom pill (or tap Edit) to update or delete it.',
       'The scrollable timeline covers 9 days: hourly (1h) for the first ~48 hours, then 6H outlook blocks up to 9 days ahead.',
-      'Includes felt wind-chill risk, wind compass (speed, gusts, direction), Tromsø daylight/twilight countdown, 0°C freezing elevation, Varsom avalanche level, and Sandnessundbrua ≥20 m/s gust alerts.',
+      'Includes felt wind-chill risk, wind compass (speed, gusts, direction), Tromsø daylight/twilight countdown, 0°C freezing elevation, Varsom avalanche level, Sandnessundbrua ≥20 m/s gust alerts, and live Vegvesen corridors (including Storelva · Sandnessundbrua Fv862).',
     ],
   },
   {

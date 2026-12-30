@@ -3649,6 +3649,16 @@ function v2IsStorelvaTour(t) {
   );
 }
 
+function v2CrossesKvaloyaBridge(guideState) {
+  var tours = (guideState && guideState.tours) || [];
+  for (var i = 0; i < tours.length; i++) {
+    if (v2IsMountainTour(tours[i]) || v2IsCoffeeTour(tours[i]) || v2IsStorelvaTour(tours[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function v2SelectBriefingWeather(guideState, env) {
   var tours = (guideState && guideState.tours) || [];
   var mountainTour = null;
@@ -3855,7 +3865,7 @@ function v2FetchBriefingEnvironment(dateIso) {
 function v2BuildBriefingHighlights(guideState, env) {
   var tags = [];
   var selected = v2SelectBriefingWeather(guideState, env);
-  var isMountain = selected.isMountain;
+  var crossesBridge = v2CrossesKvaloyaBridge(guideState);
   var wx = selected.wx;
   var hasOutdoorGuidedTour = guideState.tours.some(function(t) { return !t.isDriverOnly; });
 
@@ -3872,7 +3882,7 @@ function v2BuildBriefingHighlights(guideState, env) {
       tags.push("Snowfall · Goggles");
     }
   }
-  if (isMountain && env.bridgePeakGustMs && env.bridgePeakGustMs >= 18) {
+  if (crossesBridge && env.bridgePeakGustMs && env.bridgePeakGustMs >= 18) {
     tags.push("Bridge Gusts " + Math.round(env.bridgePeakGustMs) + " m/s");
   }
   if (env.avalancheDangerLevel && env.avalancheDangerLevel >= 3) {
@@ -3905,7 +3915,7 @@ function v2FormatDriverAction(driverDir) {
 function v2ComposeSmartRulesMorningBriefing(guideState, env, dateIso, subscriber) {
   var sentences = [];
   var selected = v2SelectBriefingWeather(guideState, env);
-  var isMountain = selected.isMountain;
+  var crossesBridge = v2CrossesKvaloyaBridge(guideState);
   var wx = selected.wx;
 
   var guidedTours = guideState.tours.filter(function(t) { return !t.isDriverOnly; });
@@ -3963,7 +3973,7 @@ function v2ComposeSmartRulesMorningBriefing(guideState, env, dateIso, subscriber
     sentences.push("On " + selected.weatherArea + ": " + skyPart + tempPart + " with " + windPart + prepStr + ".");
   }
 
-  if (isMountain && env.bridgePeakGustMs && env.bridgePeakGustMs >= 18) {
+  if (crossesBridge && env.bridgePeakGustMs && env.bridgePeakGustMs >= 18) {
     sentences.push("Watch Kvaløya bridge gusts near " + Math.round(env.bridgePeakGustMs) + " m/s.");
   }
   if (env.avalancheDangerLevel && env.avalancheDangerLevel >= 3) {
@@ -4050,6 +4060,7 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
     guideNotesColumnL: guideState.guideNotesColL || "",
     weatherArea: selected.weatherArea,
     weather: wx,
+    crossesKvaloyaBridge: v2CrossesKvaloyaBridge(guideState),
     kvaloyaBridgePeakGustMs: env.bridgePeakGustMs,
     avalancheDangerLevel: env.avalancheDangerLevel
   };
@@ -4065,16 +4076,16 @@ function v2GenerateMorningBriefingWithGemini(guideState, env, dateIso, subscribe
     "Style & accuracy rules:\n" +
     "- CRITICAL VOICE RULE: ALWAYS address the guide directly in the second person ('you' / 'your', e.g. 'Morning Michal! You are at the Rental Center today...'). NEVER use first-person pronouns ('I', 'me', 'my', 'we', 'our', 'us') anywhere in the message — never speak as the guide or say 'we have' / 'for us'.\n" +
     "- Sound warm, sharp, and human — never robotic or list-like. NEVER mention the date string, NEVER say 'on tour duty', NEVER read raw field names or raw millimeter decimals like '7.5 mm' (say 'steady rain', 'light snow showers', 'sleet', etc.).\n" +
-    "- ALWAYS refer to the exact forecast location from weatherArea (e.g. 'Kvaløya summits' / 'Tverrfjellet & Rundfjellet', 'Malangen', or 'Tromsøya'). NEVER say 'Tromsøya' when weatherArea is Kvaløya or Malangen! If summitBreakdown is present and one summit is noticeably calmer/warmer than the other, you may briefly note that.\n" +
+    "- ALWAYS refer to the exact forecast location from weatherArea (e.g. 'Kvaløya summits' / 'Tverrfjellet & Rundfjellet', 'Storelva Ski Stadium' / 'Kvaløya', 'Malangen', or 'Tromsøya'). NEVER say 'Tromsøya' when weatherArea is Kvaløya, Storelva Ski Stadium, or Malangen! If summitBreakdown is present and one summit is noticeably calmer/warmer than the other, you may briefly note that.\n" +
     "- CRITICAL: Clearly separate guided tours (role='guide') from driver-only duties (role='driver_only')! When role='driver_only', explicitly state they are ONLY driving (including direction like 'driving down' or 'driving up' from drivingTask) so it never sounds like they are guiding that trip.\n" +
     "- CO-GUIDES RULE: If a guided tour has coGuides (other guides on the same trip), naturally mention who they are guiding with (e.g. 'with Luisa' or 'alongside Heli') so they immediately know it is a shared departure.\n" +
     "- Keep start times, guest counts, and vehicles exact (e.g. 'Caravelle 3/4'). Skip vehicle if 'unspecified' and skip guest count if 0.\n" +
     "- Give a vivid, useful weather picture: mention sky/clouds or snow/sleet/rain (from weather.sky), morning-to-afternoon temperature trend if it shifts noticeably (using morningTempC & afternoonTempC, rounded to whole °C), wind/gust feel, and what that means for snow/tracks/visibility.\n" +
     "- Clothing & gear rule: If hasOutdoorGuidedTour is false (e.g. Rental Center / base shift indoors or driver-only shift), NEVER tell the guide to wear or pack a jacket, waterproof shell, goggles, or outdoor clothing — just briefly note the weather outside as shop/customer context. If hasOutdoorGuidedTour is true, do NOT give clothing advice in normal winter weather; ONLY mention gear if there is rain/sleet/wet weather (precip > 0.5 mm above 0°C -> waterproof shell) or extra cold (<= -10°C or harsh wind chill -> goggles & extra warm gloves/layers).\n" +
-    "- Mention Kvaløya bridge gusts ONLY if >= 18 m/s on a mountain trip, and avalanche danger ONLY if >= 3.\n" +
+    "- Mention Kvaløya bridge gusts ONLY if >= 18 m/s when crossesKvaloyaBridge is true, and avalanche danger ONLY if >= 3.\n" +
     "- Weave in any useful cellComments, cellNote, or guideNotesColumnL naturally.\n\n" +
     "Good examples:\n" +
-    "- 'Morning Michal! Busy ski day ahead: you are guiding the 09:00 trip (8 pax) and 13:30 afternoon (5 pax), plus just driving down for the 14:15 HG ski and snowshoe trips (2 pax each). Tromsøya starts crisp at -3°C under partly cloudy skies before warming near +2°C with light winds, so expect firmer morning tracks softening up later. Heads up: new guides training AM!'\n" +
+    "- 'Morning Michal! Busy ski day ahead: you are guiding the 09:00 trip (8 pax) and 13:30 afternoon (5 pax), plus just driving down for the 14:15 HG ski and snowshoe trips (2 pax each). At Storelva Ski Stadium it starts crisp at -3°C under partly cloudy skies before warming near +2°C with light winds, so expect firmer morning tracks softening up later. Heads up: new guides training AM!'\n" +
     "- 'Morning Heli! You are guiding the 09:30 Hill Hike with 2 guests in Caravelle 3/4. Up on the Kvaløya summits (Tverrfjellet & Rundfjellet) expect sleet/wet snow around 0°C with 5–7 m/s winds — Rundfjellet looks slightly calmer, and definitely pack a waterproof shell today.'\n" +
     "- 'Morning Michal! You are at the Rental Center today with no guided tours on your schedule. Outside on Tromsøya expect overcast skies, steady sleet around 0°C, and light winds up to 7 m/s — messy trail conditions, so expect plenty of weather questions at the counter. Have a smooth shift!'";
 
@@ -4789,8 +4800,8 @@ function setupScheduleChangeTrigger() {
 
 /**
  * Convenience helper: sets up the daily 08:30 Morning Briefing trigger,
- * the 15-minute Vegvesen Road Status trigger, and ensures the disabled
- * Schedule Change trigger is removed.
+ * the 5-minute Vegvesen Road Status trigger (active 08:00-18:30 Oslo time),
+ * and ensures the disabled Schedule Change trigger is removed.
  */
 function setupAllV2Triggers() {
   setupMorningBriefingTrigger();
@@ -4869,6 +4880,21 @@ var VEGVESEN_WFS_ROADS_URL =
   "https://ogckart-sn1.atlas.vegvesen.no/datex_3_1/ows?service=WFS&version=1.0.0&request=GetFeature&typeName=datex_3_1:SituationSimple&outputFormat=application/json&bbox=18.2,69.1,20.6,69.9,EPSG:4326";
 
 var VEGVESEN_ROAD_CORRIDORS = [
+  {
+    id: "storelva",
+    title: "Storelva · Sandnessundbrua",
+    shortLabel: "Storelva (Fv862)",
+    allowedRoads: ["F862", "E8"],
+    hasFerryCrossing: false,
+    polyline: [
+      [18.95623, 69.64993], [18.95388, 69.6478], [18.95113, 69.64828], [18.95102, 69.65132],
+      [18.93895, 69.65009], [18.93834, 69.65413], [18.93119, 69.65658], [18.92775, 69.66186],
+      [18.91451, 69.66761], [18.92134, 69.66991], [18.91778, 69.67211], [18.90837, 69.67266],
+      [18.90081, 69.67939], [18.90834, 69.6857], [18.9079, 69.68855], [18.9025, 69.6910],
+      [18.89474, 69.69389], [18.88371, 69.69585], [18.84572, 69.68541], [18.79506, 69.68329],
+      [18.78838, 69.68567]
+    ]
+  },
   {
     id: "kvaloya",
     title: "Tverrfjellet · Kvaløya",
@@ -4955,18 +4981,23 @@ function v2NormalizeRoadPrefs(raw) {
   if (raw && typeof raw.autoAssignedTour === "boolean") {
     autoAssigned = raw.autoAssignedTour;
   }
+  var includeOpenRoad = true;
+  if (raw && typeof raw.includeOpenRoadIncidents === "boolean") {
+    includeOpenRoad = raw.includeOpenRoadIncidents;
+  }
   var manual = [];
   if (raw && Array.isArray(raw.manualCorridors)) {
     for (var i = 0; i < raw.manualCorridors.length; i++) {
       var cid = String(raw.manualCorridors[i] || "").trim().toLowerCase();
-      if ((cid === "kvaloya" || cid === "malangen" || cid === "lyngen") && manual.indexOf(cid) === -1) {
+      if ((cid === "storelva" || cid === "kvaloya" || cid === "malangen" || cid === "lyngen") && manual.indexOf(cid) === -1) {
         manual.push(cid);
       }
     }
   }
   return {
     autoAssignedTour: autoAssigned,
-    manualCorridors: manual
+    manualCorridors: manual,
+    includeOpenRoadIncidents: includeOpenRoad
   };
 }
 
@@ -4981,6 +5012,7 @@ function v2SaveGuideRoadAlertPrefs(initials, rawPrefs) {
     allPrefs[normInit] = {
       autoAssignedTour: normalized.autoAssignedTour,
       manualCorridors: normalized.manualCorridors,
+      includeOpenRoadIncidents: normalized.includeOpenRoadIncidents,
       updatedAt: new Date().toISOString()
     };
     saveJsonPropObject(ROAD_ALERT_PREFS_PROP_KEY, allPrefs);
@@ -5210,6 +5242,7 @@ function v2FetchAndParseVegvesenUrgentAlerts() {
     var sid = String(props.situationId || "").trim();
     if (!sid) continue;
 
+    var laneImpact = Math.max(0, Number(props.impactNumberOfLanes) || 0);
     if (!bySit[sid]) {
       bySit[sid] = {
         situationId: sid,
@@ -5220,6 +5253,7 @@ function v2FetchAndParseVegvesenUrgentAlerts() {
         roadNumber: String(props.roadNumber || "").trim().toUpperCase(),
         locationDescription: String(props.locationDescription || "").trim(),
         description: String(props.description || "").trim(),
+        impactNumberOfLanes: laneImpact,
         activeNowFlag: Number(props.activePeriodAtLastUpdate) === 1,
         numPeriods: Number(props.numPeriods) || 0,
         startTime: String(props.startTime || "").trim(),
@@ -5230,6 +5264,7 @@ function v2FetchAndParseVegvesenUrgentAlerts() {
       var m = bySit[sid];
       m.version = Math.max(m.version, Number(props.version) || 1);
       m.severityRank = Math.max(m.severityRank, v2RoadSeverityRank(props.severity));
+      m.impactNumberOfLanes = Math.max(m.impactNumberOfLanes, laneImpact);
       if (Number(props.activePeriodAtLastUpdate) === 1) m.activeNowFlag = true;
       m.numPeriods = Math.max(m.numPeriods, Number(props.numPeriods) || 0);
       if (!m.roadNumber && props.roadNumber) {
@@ -5251,12 +5286,18 @@ function v2FetchAndParseVegvesenUrgentAlerts() {
     }
     if (feat.geometry) {
       bySit[sid].geometries.push(feat.geometry);
+    } else {
+      var dLat = Number(props.coordinatesForDisplayLatitude);
+      var dLon = Number(props.coordinatesForDisplayLongitude);
+      if (isFinite(dLat) && isFinite(dLon) && (dLat !== 0 || dLon !== 0) && dLat >= -90 && dLat <= 90 && dLon >= -180 && dLon <= 180) {
+        bySit[sid].geometries.push({ type: "Point", coordinates: [dLon, dLat] });
+      }
     }
   }
 
   var nowMs = Date.now();
   var sids = Object.keys(bySit);
-  var urgentByCorridor = { kvaloya: {}, malangen: {}, lyngen: {} };
+  var urgentByCorridor = { storelva: {}, kvaloya: {}, malangen: {}, lyngen: {} };
 
   for (var cIdx = 0; cIdx < VEGVESEN_ROAD_CORRIDORS.length; cIdx++) {
     var corridor = VEGVESEN_ROAD_CORRIDORS[cIdx];
@@ -5312,53 +5353,110 @@ function v2FetchAndParseVegvesenUrgentAlerts() {
         !sit.situationTypes.WeatherRelatedRoadConditions &&
         !sit.situationTypes.EnvironmentalObstruction &&
         !sit.situationTypes.Accident &&
+        !sit.situationTypes.VehicleObstruction &&
+        !sit.situationTypes.AbnormalTraffic &&
         !sit.situationTypes.TransitInformation;
 
+      var hasLaneImpact = sit.impactNumberOfLanes > 0;
       var isConvoy = /\b(kolonne|kolonnekjøring|convoy)\b/.test(combined);
       var isSlide =
         Boolean(sit.situationTypes.EnvironmentalObstruction) ||
         /\b(skred|snøskred|jordskred|steinskred|steinsprang|ras|landslips|rockfalls|avalanches|utglidning)\b/.test(combined);
-      var isAccident =
-        Boolean(sit.situationTypes.Accident) ||
-        Boolean(sit.situationTypes.VehicleObstruction) ||
-        /\b(ulykke|trafikkuhell|kjøretøy stanset|berging)\b/.test(combined);
-      var isWeatherHazard =
-        Boolean(sit.situationTypes.WeatherRelatedRoadConditions) ||
-        /\b(uvær|snøfokk|sterk vind|glatt|isete|slippery|redusert sikt)\b/.test(combined);
       var isRoadClosed =
         secsLower.indexOf("roadclosed") !== -1 ||
         secsLower.indexOf("closedpermanentlyforthewinter") !== -1 ||
         /\b(vegen er stengt|veg stengt|stengt på grunn av|midlertidig stengt)\b/.test(textLower);
       var isHeavyOnly = /\b(totalvekt større enn|over 3,5 tonn)\b/.test(textLower);
+      var isAccident =
+        Boolean(sit.situationTypes.Accident) ||
+        secsLower.indexOf("accident") !== -1 ||
+        /\b(ulykke|trafikkuhell|kollisjon|påkjørsel|utforkjøring|accident|crash|collision)\b/.test(combined);
+      var isBrokenDownVehicle =
+        Boolean(sit.situationTypes.VehicleObstruction) ||
+        secsLower.indexOf("brokendownvehicle") !== -1 ||
+        secsLower.indexOf("vehiclestuck") !== -1 ||
+        secsLower.indexOf("vehicleobstruction") !== -1 ||
+        secsLower.indexOf("abandonedvehicle") !== -1 ||
+        /\b(kjøretøy stanset|stanset kjøretøy|bil stanset|trailer stanset|havari|motorstopp|berging|broken[- ]down|stalled vehicle|vehicle obstruction|abandoned vehicle)\b/.test(combined);
+      var isLaneRestriction =
+        secsLower.indexOf("singlealternatelinetraffic") !== -1 ||
+        secsLower.indexOf("laneclosed") !== -1 ||
+        secsLower.indexOf("carriagewaypartiallyobstructed") !== -1 ||
+        secsLower.indexOf("obstructionontheroad") !== -1 ||
+        (Boolean(sit.situationTypes.GeneralObstruction) && !isMaintenanceOnly) ||
+        /\b(ett kjørefelt|et kjørefelt|stengt kjørefelt|manuell dirigering|dirigering|delvis stengt|redusert fremkommelighet|innsnevret|lane closed|single[- ]lane|alternating traffic)\b/.test(combined) ||
+        (hasLaneImpact && !isMaintenanceOnly && !isRoadClosed);
+      var isTrafficDelay =
+        Boolean(sit.situationTypes.AbnormalTraffic) ||
+        secsLower.indexOf("queuingtraffic") !== -1 ||
+        secsLower.indexOf("slowtraffic") !== -1 ||
+        secsLower.indexOf("stationarytraffic") !== -1 ||
+        /\b(kø|forsinkelse|forsinkelser|ventetid|ekstra reisetid|saktegående|stillestående|queue|queuing|slow traffic|stationary traffic|extra travel time|expected delay|delay)\b/.test(combined);
+      var isWeatherHazard =
+        Boolean(sit.situationTypes.WeatherRelatedRoadConditions) ||
+        /\b(uvær|snøfokk|sterk vind|glatt|isete|slippery|redusert sikt)\b/.test(combined);
 
       var level = null;
+      var category = null;
       var badge = "";
+      var isRoadOpen = true;
 
       if (isFerry) {
         var isCancelled = /\b(innstilt|kanseller|stengt)\b/.test(textLower);
         level = (isCancelled && isActiveNow) ? "critical" : "warning";
+        category = isCancelled ? "closure" : "hazard";
         badge = isCancelled ? (isActiveNow ? "FERRY CANCELLED" : "FERRY SCHEDULED") : "FERRY NOTICE";
+        isRoadOpen = !(isCancelled && isActiveNow);
       } else if (isSlide) {
-        level = (isRoadClosed || sit.severityRank >= 3) ? "critical" : "warning";
-        badge = isRoadClosed ? "CLOSED · SLIDE" : "SLIDE / ROCKFALL";
+        var slideClosed = isRoadClosed && !isHeavyOnly;
+        level = (slideClosed || sit.severityRank >= 3) ? "critical" : "warning";
+        category = slideClosed ? "closure" : "hazard";
+        badge = slideClosed ? "CLOSED · SLIDE" : "SLIDE / ROCKFALL";
+        isRoadOpen = !slideClosed;
       } else if (isConvoy) {
         level = isActiveNow ? "critical" : "warning";
+        category = "closure";
         badge = "CONVOY DRIVING";
+        isRoadOpen = false;
       } else if (isAccident && isActiveNow) {
-        level = (isRoadClosed || sit.severityRank >= 3) ? "critical" : "warning";
-        badge = isRoadClosed ? "CLOSED · ACCIDENT" : "ACCIDENT";
+        var accClosed = isRoadClosed && !isHeavyOnly;
+        level = (accClosed || sit.severityRank >= 3) ? "critical" : "warning";
+        category = accClosed ? "closure" : "open_incident";
+        badge = accClosed ? "CLOSED · ACCIDENT" : "ACCIDENT";
+        isRoadOpen = !accClosed;
       } else if (isRoadClosed && !isHeavyOnly && isActiveNow && !(isMaintenanceOnly && durationDays > 30)) {
         level = "critical";
+        category = "closure";
         badge = isWeatherHazard ? "CLOSED · WEATHER" : "ROAD CLOSED";
+        isRoadOpen = false;
+      } else if (isBrokenDownVehicle && isActiveNow) {
+        level = "warning";
+        category = "open_incident";
+        badge = "BROKEN-DOWN VEHICLE";
+        isRoadOpen = true;
+      } else if (isLaneRestriction && isActiveNow) {
+        level = "warning";
+        category = "open_incident";
+        badge = "LANE CLOSED";
+        isRoadOpen = true;
+      } else if (isTrafficDelay && isActiveNow) {
+        level = "warning";
+        category = "open_incident";
+        badge = "TRAFFIC DELAY";
+        isRoadOpen = true;
       } else if (isWeatherHazard && isActiveNow) {
         level = "warning";
+        category = "hazard";
         badge = "WEATHER / ROAD";
+        isRoadOpen = true;
       }
 
       if (!level) continue;
 
       urgentByCorridor[corridor.id][sit.situationId] = {
         level: level,
+        category: category,
+        isRoadOpen: isRoadOpen,
         badge: badge,
         road: v2RoadFormatLabel(sit.roadNumber),
         loc: v2CleanVegvesenText(sit.locationDescription || v2RoadFormatLabel(sit.roadNumber)),
@@ -5383,6 +5481,16 @@ function v2CorridorsForGuideDayState(guideState) {
       cid = "malangen";
     } else if (cat === "lyngen fjord tour" || name.indexOf("lyngen") !== -1 || name.indexOf("fjord") !== -1) {
       cid = "lyngen";
+    } else if (
+      cat === "ski trip" ||
+      cat === "ski" ||
+      cat === "snowshoe trip" ||
+      cat === "easy_snowshoe" ||
+      name.indexOf("storelva") !== -1 ||
+      name.indexOf("ski") !== -1 ||
+      name.indexOf("snowshoe") !== -1
+    ) {
+      cid = "storelva";
     }
     if (cid && list.indexOf(cid) === -1) {
       list.push(cid);
@@ -5394,8 +5502,10 @@ function v2CorridorsForGuideDayState(guideState) {
 function checkAndSendVegvesenRoadNotifications() {
   var now = new Date();
   var osloHour = parseInt(Utilities.formatDate(now, "Europe/Oslo", "H"), 10);
-  // Respect quiet night hours (22:30-06:00 Oslo)
-  if (osloHour < 6 || osloHour >= 23) return;
+  var osloMinute = parseInt(Utilities.formatDate(now, "Europe/Oslo", "m"), 10);
+  var osloMinutes = osloHour * 60 + osloMinute;
+  // Strictly send road alerts only between 08:00 and 18:30 Oslo time (ending at evening schedule dispatch)
+  if (osloMinutes < 8 * 60 || osloMinutes > 18 * 60 + 30) return;
 
   var guidesMap = v2CollectUniqueSubscribedGuides();
   var guideKeys = Object.keys(guidesMap);
@@ -5499,7 +5609,8 @@ function checkAndSendVegvesenRoadNotifications() {
       body = ev.corridor.title + " is open again on Statens vegvesen.";
     } else {
       title = ev.item.badge + " · " + ev.corridor.shortLabel;
-      var rawBody = ev.item.loc + (ev.item.desc ? ": " + ev.item.desc : "");
+      var openPrefix = (ev.item.category === "open_incident" && ev.item.isRoadOpen) ? "Open road · " : "";
+      var rawBody = openPrefix + ev.item.loc + (ev.item.desc ? ": " + ev.item.desc : "");
       body = rawBody.length > 220 ? (rawBody.slice(0, 219) + "…") : rawBody;
     }
 
@@ -5510,6 +5621,9 @@ function checkAndSendVegvesenRoadNotifications() {
       var autoList = assignedCorridorsByGuide[initials] || [];
       var autoMatch = prefs.autoAssignedTour && autoList.indexOf(targetCid) !== -1;
       if (!manualMatch && !autoMatch) continue;
+      if (ev.type === "alert" && ev.item.category === "open_incident" && !prefs.includeOpenRoadIncidents) {
+        continue;
+      }
 
       var res = v2SendPushToGuideInitials(
         initials,
@@ -5531,8 +5645,8 @@ function checkAndSendVegvesenRoadNotifications() {
 }
 
 /**
- * Run ONCE in Apps Script Editor (or via setupAllV2Triggers) to start 15-minute
- * Statens vegvesen road status monitoring for subscribed guides.
+ * Run ONCE in Apps Script Editor (or via setupAllV2Triggers) to start 5-minute
+ * Statens vegvesen road status monitoring (active strictly 08:00-18:30 Oslo time).
  */
 function setupVegvesenRoadTrigger() {
   var existing = ScriptApp.getProjectTriggers();
@@ -5543,9 +5657,9 @@ function setupVegvesenRoadTrigger() {
   }
   ScriptApp.newTrigger("checkAndSendVegvesenRoadNotifications")
     .timeBased()
-    .everyMinutes(15)
+    .everyMinutes(5)
     .create();
-  Logger.log("15-minute Statens vegvesen Road Status trigger created.");
+  Logger.log("5-minute Statens vegvesen Road Status trigger created (active 08:00-18:30 Oslo time).");
 }
 
 /**
