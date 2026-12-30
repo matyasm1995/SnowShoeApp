@@ -7,9 +7,43 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: npx -y repomix --ignore "pnpm-lock.yaml,assets/**,**/*.png,**/*.jpg" --style xml -o to-guides-v2.xml
+
+      - name: 1. Compressed frontend map (best default for planning)
+        run: |
+          npx -y repomix \
+            --compress \
+            --remove-comments \
+            --remove-empty-lines \
+            --include-full-directory-structure \
+            --token-count-tree 3000 \
+            --include "AGENTS.md,App.tsx,src/**" \
+            --ignore "src/data/**,src/**/__tests__/**" \
+            --style xml \
+            -o 01-map.xml
+
+      - name: 2. Full core logic & services (no screens or static data)
+        run: |
+          npx -y repomix \
+            --remove-empty-lines \
+            --include-full-directory-structure \
+            --include "AGENTS.md,App.tsx,src/theme.ts,src/context/**,src/services/**,src/utils/**" \
+            --ignore "src/**/__tests__/**" \
+            --style xml \
+            -o 02-core-logic.xml
+
+      - name: 3. Full backend & PWA (Apps Script + Cloudflare + SW)
+        run: |
+          npx -y repomix \
+            --remove-empty-lines \
+            --include "AGENTS.md,Code.gs,functions/api/**,public/sw.js,scripts/patch-web-pwa.js" \
+            --style xml \
+            -o 03-backend-pwa.xml
+
       - uses: actions/upload-artifact@v4
         with:
-          name: to-guides-v2-context
-          path: to-guides-v2.xml
+          name: to-guides-context
+          path: |
+            01-map.xml
+            02-core-logic.xml
+            03-backend-pwa.xml
           retention-days: 3
