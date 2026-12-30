@@ -70,4 +70,37 @@ describe('commentParser', () => {
     expect(filtered).toHaveLength(1);
     expect(filtered[0]!.name).toBe('Ola Nordmann');
   });
+
+  it('parses bare and explicit weight ranges without leaking the lower bound into the name', () => {
+    const res = parseGuestsFromComment(
+      [
+        'Agnes 163    75-80   36',
+        'Andie  165   49  38/39',
+        'Wanda 174   72,5     40  Aldri stått på ski før.',
+        'Sven 170 50-55 39',
+        'Lina 168 72,5/75 40',
+        'Jonas 180 75–80 43',
+        'Emma 165 70-75 kg 39',
+        'Noah 182 150-160 lbs 44',
+      ].join('\n')
+    );
+    expect(res).toHaveLength(8);
+
+    expect(res[0]).toMatchObject({ name: 'Agnes', height: '163 cm', weight: '75-80 kg', bootSize: '36' });
+    expect(res[1]).toMatchObject({ name: 'Andie', height: '165 cm', weight: '49 kg', bootSize: '38-39' });
+    expect(res[2]).toMatchObject({ name: 'Wanda Aldri stått på ski før', height: '174 cm', weight: '72.5 kg', bootSize: '40' });
+    expect(res[3]).toMatchObject({ name: 'Sven', height: '170 cm', weight: '50-55 kg', bootSize: '39' });
+    expect(res[4]).toMatchObject({ name: 'Lina', height: '168 cm', weight: '72.5-75 kg', bootSize: '40' });
+    expect(res[5]).toMatchObject({ name: 'Jonas', height: '180 cm', weight: '75-80 kg', bootSize: '43' });
+    expect(res[6]).toMatchObject({ name: 'Emma', height: '165 cm', weight: '70-75 kg', bootSize: '39' });
+    expect(res[7]).toMatchObject({ name: 'Noah', height: '182 cm', weight: '68-72 kg', bootSize: '44' });
+  });
+
+  it('parses bare and explicit height ranges', () => {
+    const res = parseGuestsFromComment('Alex 165-170 70 42\nMaja h: 170/175 65 40\nLeo 160–165 cm 60 39');
+    expect(res).toHaveLength(3);
+    expect(res[0]).toMatchObject({ name: 'Alex', height: '165-170 cm', weight: '70 kg', bootSize: '42' });
+    expect(res[1]).toMatchObject({ name: 'Maja', height: '170-175 cm', weight: '65 kg', bootSize: '40' });
+    expect(res[2]).toMatchObject({ name: 'Leo', height: '160-165 cm', weight: '60 kg', bootSize: '39' });
+  });
 });

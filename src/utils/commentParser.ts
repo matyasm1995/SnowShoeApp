@@ -101,26 +101,34 @@ function extractExplicitMetrics(text: string): {
     }
   }
 
-  // 2. Explicit cm / h: height (e.g. 169cm, 161,5 cm, h: 180)
+  // 2. Explicit cm / h: height (including ranges like 165-170 cm, h: 170/175)
   const cmRegex =
-    /(?:h|height)[:\s]*((?:1[2-9]\d|2[0-2]\d)(?:[.,]\d+)?)\s*(?:cm)?\b|\b((?:1[2-9]\d|2[0-2]\d)(?:[.,]\d+)?)\s*cm\b/gi;
+    /\b(?:h|height)[:\s]*((?:1[2-9]\d|2[0-2]\d)(?:[.,]\d+)?)(?:\s*[-–/]\s*((?:1[2-9]\d|2[0-2]\d)(?:[.,]\d+)?))?\s*(?:cm)?\b|\b((?:1[2-9]\d|2[0-2]\d)(?:[.,]\d+)?)(?:\s*[-–/]\s*((?:1[2-9]\d|2[0-2]\d)(?:[.,]\d+)?))?\s*cm\b/gi;
   for (const m of clean.matchAll(cmRegex)) {
-    const val = m[1] ?? m[2];
-    if (val) {
-      heights.push(`${normalizeDecimal(val)} cm`);
+    const first = m[1] ?? m[3];
+    const second = m[2] ?? m[4];
+    if (first) {
+      const val = second
+        ? `${normalizeDecimal(first)}-${normalizeDecimal(second)}`
+        : normalizeDecimal(first);
+      heights.push(`${val} cm`);
       clean = clean.replace(m[0], ' ');
     }
   }
 
-  // 3. Explicit kg / lbs / w: weight (e.g. 58,9kg, 75 kg, 165 lbs, w: 82.5)
+  // 3. Explicit kg / lbs / w: weight (including ranges like 75-80 kg, 150-160 lbs, w: 72,5-75)
   const kgRegex =
-    /(?:w|weight)[:\s]*(\d{2,3}(?:[.,]\d+)?)\s*(?:kg|kilos?|lbs?)?\b|\b(\d{2,3}(?:[.,]\d+)?)\s*(?:kg|kilos?|lbs?)\b/gi;
+    /\b(?:w|weight)[:\s]*(\d{2,3}(?:[.,]\d+)?)(?:\s*[-–/]\s*(\d{2,3}(?:[.,]\d+)?))?\s*(?:kg|kilos?|lbs?)?\b|\b(\d{2,3}(?:[.,]\d+)?)(?:\s*[-–/]\s*(\d{2,3}(?:[.,]\d+)?))?\s*(?:kg|kilos?|lbs?)\b/gi;
   for (const m of clean.matchAll(kgRegex)) {
-    const val = m[1] ?? m[2];
-    if (val) {
-      const num = parseFloat(normalizeDecimal(val));
+    const first = m[1] ?? m[3];
+    const second = m[2] ?? m[4];
+    if (first) {
       const isLbs = /lbs?/i.test(m[0]);
-      const finalKg = isLbs ? String(Math.round(num * 0.453)) : normalizeDecimal(val);
+      const fmt = (raw: string) => {
+        const norm = normalizeDecimal(raw);
+        return isLbs ? String(Math.round(parseFloat(norm) * 0.453)) : norm;
+      };
+      const finalKg = second ? `${fmt(first)}-${fmt(second)}` : fmt(first);
       weights.push(`${finalKg} kg`);
       clean = clean.replace(m[0], ' ');
     }
@@ -162,7 +170,18 @@ function extractBareMetrics(
   let clean = text;
   let scan = maskDatesAndTimes(text);
 
-  // 1. Bare shoe ranges including half sizes like "37-38", "43/44", "42,5/43", "41.5-42"
+  // 1a. Bare height ranges like "165-170", "170/175", "161,5-165"
+  const rangeHeightRegex =
+    /\b((?:1[2-9]\d|2[0-2]\d)(?:[.,]\d)?)\s*[-–/]\s*((?:1[2-9]\d|2[0-2]\d)(?:[.,]\d)?)\b/g;
+  for (const m of scan.matchAll(rangeHeightRegex)) {
+    if (m[1] && m[2]) {
+      heights.push(`${normalizeDecimal(m[1])}-${normalizeDecimal(m[2])} cm`);
+      clean = clean.replace(m[0], ' ');
+      scan = scan.replace(m[0], ' ');
+    }
+  }
+
+  // 1b. Bare shoe ranges including half sizes like "37-38", "43/44", "42,5/43", "41.5-42"
   const rangeShoeRegex =
     /\b((?:2[5-9]|3[0-9]|4[0-9]|5[0-2])(?:[.,]5)?)\s*[-–/]\s*((?:2[5-9]|3[0-9]|4[0-9]|5[0-2])(?:[.,]5)?)\b/g;
   for (const m of scan.matchAll(rangeShoeRegex)) {
@@ -170,6 +189,31 @@ function extractBareMetrics(
       shoes.push(`${normalizeDecimal(m[1])}-${normalizeDecimal(m[2])}`);
       clean = clean.replace(m[0], ' ');
       scan = scan.replace(m[0], ' ');
+    }
+  }
+
+  // 1c. Bare weight ranges like "75-80", "75/80", "72,5-75", "50-55"
+  // At least one bound must exceed 52 so EU shoe ranges (25–52) are never misread as weight.
+  const rangeWeightRegex = /\b(\d{2,3}(?:[.,]\d)?)\s*[-–/]\s*(\d{2,3}(?:[.,]\d)?)\b/g;
+  for (const m of scan.matchAll(rangeWeightRegex)) {
+    if (m[1] && m[2]) {
+      const d1 = normalizeDecimal(m[1]);
+      const d2 = normalizeDecimal(m[2]);
+      const v1 = parseFloat(d1);
+      const v2 = parseFloat(d2);
+      if (
+        v1 >= 30 &&
+        v1 <= 160 &&
+        v2 >= 30 &&
+        v2 <= 160 &&
+        (v1 > 52 || v2 > 52) &&
+        Math.abs(v1 - v2) <= 30 &&
+        weights.length === 0
+      ) {
+        weights.push(`${d1}-${d2} kg`);
+        clean = clean.replace(m[0], ' ');
+        scan = scan.replace(m[0], ' ');
+      }
     }
   }
 
