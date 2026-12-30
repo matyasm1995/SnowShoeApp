@@ -26,6 +26,34 @@ export interface ReleaseNoteEntry {
  */
 export const RELEASE_NOTES: readonly ReleaseNoteEntry[] = [
   {
+    id: '2026-12-30-storelva-roads-taxi-roster',
+    dateLabel: '30 Dec 2026',
+    bannerHeadline: 'Storelva, Road Accidents, Taxi & Roster upgrades',
+    title: "What's New in TO Guides",
+    highlights: [
+      {
+        title: 'Storelva Ski Stadium & Bridge Alerts',
+        detail:
+          'Ski, Easy & HG Snowshoe, and Cruise Ski trips now use Storelva Ski Stadium (20 min drive, 25 min wrap-up), Kvaløya bridge wind warnings, and the new Storelva (Fv862) Vegvesen corridor.',
+      },
+      {
+        title: 'Road Accident & Delay Alerts',
+        detail:
+          'New toggle in Settings → Notifications to also get notified about open-road accidents, broken-down vehicles, lane closures, and delays (tagged Open road on alert cards).',
+      },
+      {
+        title: 'Order Taxi Button & Timing Guide',
+        detail:
+          'Larger Order Taxi button on tour cards with the Tromsø Taxi number, company code, and pickup, return, and cancellation timing info.',
+      },
+      {
+        title: 'Smarter Guest Comment Import & Sizing',
+        detail:
+          'Keeps the exact Sheet comment order across shared syncs, parses guest phone numbers and height/weight ranges (incl. meters), and flags high weights that may be in lbs (Check kg/lbs?).',
+      },
+    ],
+  },
+  {
     id: '2026-12-17-team-rosters-lefse',
     dateLabel: '17 Dec 2026',
     bannerHeadline: 'Shared Rosters, Lefse Allergens & more',
