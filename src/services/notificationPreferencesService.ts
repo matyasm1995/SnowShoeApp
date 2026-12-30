@@ -111,7 +111,7 @@ export function summarizeNotificationPreferences(
   if (prefs.tripReportReminders) parts.push('Reports');
 
   const delaySuffix = roadPrefs.includeOpenRoadIncidents ? ' + Delays' : ' (Closures)';
-  if (roadPrefs.manualCorridors.length >= 3) {
+  if (roadPrefs.manualCorridors.length >= 4) {
     parts.push(`Road (All${delaySuffix})`);
   } else if (roadPrefs.autoAssignedTour) {
     parts.push(`Road (Auto${delaySuffix})`);
