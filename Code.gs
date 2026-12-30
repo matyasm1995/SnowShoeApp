@@ -1235,12 +1235,13 @@ function pushBuildDayRoleContext(headerRow, row, fontLineRow) {
     }
   }
 
+  var ignoredDuty = { rc: true, cl: true, wfa: true, ok: true, bc: true, off: true };
   function cleanTokens(raw) {
     return String(raw || "")
       .replace(/\([^)]*\)/g, " ")
       .split(/[^A-Za-zÆØÅæøå]+/)
       .map(function(t) { return t.trim().toLowerCase(); })
-      .filter(function(t) { return t.length >= 2; });
+      .filter(function(t) { return t.length >= 2 && !ignoredDuty[t]; });
   }
 
   // Build simple initials -> first name list from staff headers (cols 68..105)
@@ -3240,9 +3241,10 @@ function v2ExtractCoGuidesForCell(guideText, myInitials, staffInfo, dayRoleConte
     minibus: true, taxi: true, taxis: true, maxitaxi: true, maxi: true, bus: true, van: true, car: true, cars: true,
     drive: true, drives: true, driver: true, drivers: true, driving: true, guide: true, guides: true,
     up: true, down: true, pax: true, kai: true, prostneset: true, breivika: true, radisson: true, shop: true,
-    hg: true, hurtigruten: true, havila: true, ski: true, skis: true, xc: true, snowshoe: true, snowshoes: true,
+    hg: true, hurtigruten: true, havila: true, ski: true, skis: true, xc: true, bc: true, snowshoe: true, snowshoes: true,
     fatbike: true, bike: true, bikes: true, hill: true, hike: true, coffee: true, trip: true, tour: true, charter: true,
     gear: true, equipment: true, bag: true, bags: true, sled: true, guest: true, guests: true,
+    rc: true, cl: true, wfa: true, ok: true,
     open: true, closed: true, yes: true, tbd: true, new: true, extra: true, group: true, private: true, vip: true,
     hrs: true, hr: true, min: true, max: true, day: true, etc: true,
     key: true, keys: true, box: true, map: true, kit: true, aid: true, tel: true, sms: true, pin: true, gps: true,
@@ -3266,12 +3268,7 @@ function v2ExtractCoGuidesForCell(guideText, myInitials, staffInfo, dayRoleConte
     .replace(/\bkai\s*(?:8|21)\b/gi, " ")
     .replace(/\b\d+\s*pax\b/gi, " ");
 
-  var outsideParens = cleaned.replace(/\([^)]*\)/g, " ");
-  var outsideMap = {};
-  outsideParens.split(/[^A-Za-zÆØÅæøå]+/).forEach(function(t) {
-    if (t) outsideMap[t.toLowerCase()] = true;
-  });
-
+  var hasKnownStaffList = Object.keys(staffMap).length > 0 || Object.keys(guidesOnDuty).length > 0;
   var tokens = cleaned.split(/[^A-Za-zÆØÅæøå]+/).filter(function(t) { return t.length > 0; });
   var myNameLower = staffMap[myLower] ? String(staffMap[myLower]).toLowerCase() : "";
   var results = [];
@@ -3286,7 +3283,7 @@ function v2ExtractCoGuidesForCell(guideText, myInitials, staffInfo, dayRoleConte
 
     var isKnownInitials = Boolean(staffMap[low] || guidesOnDuty[low]);
     var isStaffName = Boolean(firstNamesLower[low]);
-    var isFallbackTwo = tok.length === 2 && !isAllLower && Boolean(outsideMap[low]);
+    var isFallbackTwo = tok.length === 2 && !hasKnownStaffList;
     if (!isKnownInitials && !isStaffName && !isFallbackTwo) continue;
 
     if (low === myLower || (myNameLower && low === myNameLower)) continue;

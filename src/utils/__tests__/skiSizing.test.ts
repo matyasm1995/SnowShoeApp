@@ -52,4 +52,19 @@ describe('skiSizing', () => {
     });
     expect(calculateClassicSkiSizing('', '70')).toBeNull();
   });
+
+  it('uses the midpoint for height and weight ranges', () => {
+    expect(parseWeightKg('75-80 kg')).toBe(77.5);
+    expect(parseWeightKg('72,5/75 kg')).toBe(73.8);
+    expect(parseWeightKg('150-160 lbs')).toBe(70.3);
+    expect(parseHeightCm('165-170 cm')).toBe(168);
+    expect(parseHeightCm('1,65-1,75m')).toBe(170);
+
+    expect(calculateClassicSkiSizing('165-170 cm', '75-80 kg')).toEqual({
+      heightCm: 168,
+      weightKg: 77.5,
+      skiCm: 170,
+      poleCm: 130,
+    });
+  });
 });

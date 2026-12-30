@@ -70,4 +70,48 @@ describe('commentParser', () => {
     expect(filtered).toHaveLength(1);
     expect(filtered[0]!.name).toBe('Ola Nordmann');
   });
+
+  it('parses bare and explicit weight ranges without leaking the lower bound into the name', () => {
+    const res = parseGuestsFromComment(
+      [
+        'Agnes 163    75-80   36',
+        'Andie  165   49  38/39',
+        'Wanda 174   72,5     40  Aldri stått på ski før.',
+        'Sven 170 50-55 39',
+        'Lina 168 72,5/75 40',
+        'Jonas 180 75–80 43',
+        'Emma 165 70-75 kg 39',
+        'Noah 182 150-160 lbs 44',
+      ].join('\n')
+    );
+    expect(res).toHaveLength(8);
+
+    expect(res[0]).toMatchObject({ name: 'Agnes', height: '163 cm', weight: '75-80 kg', bootSize: '36' });
+    expect(res[1]).toMatchObject({ name: 'Andie', height: '165 cm', weight: '49 kg', bootSize: '38-39' });
+    expect(res[2]).toMatchObject({ name: 'Wanda Aldri stått på ski før', height: '174 cm', weight: '72.5 kg', bootSize: '40' });
+    expect(res[3]).toMatchObject({ name: 'Sven', height: '170 cm', weight: '50-55 kg', bootSize: '39' });
+    expect(res[4]).toMatchObject({ name: 'Lina', height: '168 cm', weight: '72.5-75 kg', bootSize: '40' });
+    expect(res[5]).toMatchObject({ name: 'Jonas', height: '180 cm', weight: '75-80 kg', bootSize: '43' });
+    expect(res[6]).toMatchObject({ name: 'Emma', height: '165 cm', weight: '70-75 kg', bootSize: '39' });
+    expect(res[7]).toMatchObject({ name: 'Noah', height: '182 cm', weight: '68-73 kg', bootSize: '44' });
+  });
+
+  it('parses bare and explicit height ranges including meters', () => {
+    const res = parseGuestsFromComment(
+      'Alex 165-170 70 42\nMaja h: 170/175 65 40\nLeo 160–165 cm 60 39\nNora 1,65-1,75m 62 38\nOle h: 1.80 m 78 44'
+    );
+    expect(res).toHaveLength(5);
+    expect(res[0]).toMatchObject({ name: 'Alex', height: '165-170 cm', weight: '70 kg', bootSize: '42' });
+    expect(res[1]).toMatchObject({ name: 'Maja', height: '170-175 cm', weight: '65 kg', bootSize: '40' });
+    expect(res[2]).toMatchObject({ name: 'Leo', height: '160-165 cm', weight: '60 kg', bootSize: '39' });
+    expect(res[3]).toMatchObject({ name: 'Nora', height: '165-175 cm', weight: '62 kg', bootSize: '38' });
+    expect(res[4]).toMatchObject({ name: 'Ole', height: '180 cm', weight: '78 kg', bootSize: '44' });
+  });
+
+  it('disambiguates <=52 kg bare weight ranges when a smaller shoe size is present', () => {
+    const res = parseGuestsFromComment('Anna 160 45-50 38\nKid 150 40-45 EU 36');
+    expect(res).toHaveLength(2);
+    expect(res[0]).toMatchObject({ name: 'Anna', height: '160 cm', weight: '45-50 kg', bootSize: '38' });
+    expect(res[1]).toMatchObject({ name: 'Kid', height: '150 cm', weight: '40-45 kg', bootSize: '36' });
+  });
 });

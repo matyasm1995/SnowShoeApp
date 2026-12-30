@@ -37,6 +37,22 @@ export function parseHeightCm(raw: string): number | null {
     }
   }
 
+  const rangeMatch = /(\d+(?:[.,]\d+)?)\s*[-–/]\s*(\d+(?:[.,]\d+)?)/.exec(s);
+  if (rangeMatch?.[1] && rangeMatch?.[2]) {
+    const toCm = (rawVal: string): number | null => {
+      const v = parseFloat(rawVal.replace(',', '.'));
+      if (!Number.isFinite(v)) return null;
+      if (v >= 1.0 && v <= 2.35) return v * 100;
+      if (v >= 100 && v <= 230) return v;
+      return null;
+    };
+    const h1 = toCm(rangeMatch[1]);
+    const h2 = toCm(rangeMatch[2]);
+    if (h1 !== null && h2 !== null) {
+      return Math.round((h1 + h2) / 2);
+    }
+  }
+
   const numMatch = /(\d+(?:[.,]\d+)?)/.exec(s);
   if (!numMatch || !numMatch[1]) return null;
   const val = parseFloat(numMatch[1].replace(',', '.'));
@@ -63,12 +79,25 @@ export function parseWeightKg(raw: string): number | null {
   const s = String(raw || '').trim().toLowerCase();
   if (!s) return null;
 
+  const isLbs = /\b(?:lb|lbs|pound|pounds)\b/i.test(s);
+  const rangeMatch = /(\d+(?:[.,]\d+)?)\s*[-–/]\s*(\d+(?:[.,]\d+)?)/.exec(s);
+  if (rangeMatch?.[1] && rangeMatch?.[2]) {
+    const v1 = parseFloat(rangeMatch[1].replace(',', '.'));
+    const v2 = parseFloat(rangeMatch[2].replace(',', '.'));
+    if (Number.isFinite(v1) && Number.isFinite(v2)) {
+      const kg1 = isLbs ? v1 * 0.453592 : v1;
+      const kg2 = isLbs ? v2 * 0.453592 : v2;
+      if (kg1 >= 25 && kg1 <= 180 && kg2 >= 25 && kg2 <= 180) {
+        return Math.round(((kg1 + kg2) / 2) * 10) / 10;
+      }
+    }
+  }
+
   const numMatch = /(\d+(?:[.,]\d+)?)/.exec(s);
   if (!numMatch || !numMatch[1]) return null;
   const val = parseFloat(numMatch[1].replace(',', '.'));
   if (!Number.isFinite(val)) return null;
 
-  const isLbs = /\b(?:lb|lbs|pound|pounds)\b/i.test(s);
   const kg = isLbs ? val * 0.453592 : val;
   if (kg >= 25 && kg <= 180) {
     return Math.round(kg * 10) / 10;

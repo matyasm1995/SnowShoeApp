@@ -1634,9 +1634,10 @@ const NON_GUIDE_TOKENS = new Set([
   'hg', 'hurtigruten', 'havila', 'capella', 'castor', 'polaris', 'pollux',
   'finnmarken', 'midnatsol', 'trollfjord', 'kong', 'harald', 'nordkapp', 'nordlys', 'nordnorge',
   'richard', 'vesteralen', 'polarlys', 'mein', 'schiff', 'fred', 'olsen',
-  'ski', 'skis', 'xc', 'snowshoe', 'snowshoes', 'fatbike', 'bike', 'bikes', 'hill', 'hike', 'coffee', 'trip', 'tour', 'charter',
+  'ski', 'skis', 'xc', 'bc', 'snowshoe', 'snowshoes', 'fatbike', 'bike', 'bikes', 'hill', 'hike', 'coffee', 'trip', 'tour', 'charter',
   'gear', 'equipment', 'bag', 'bags', 'sled', 'guest', 'guests', 'everyone', 'everybody', 'people',
   'tverrfjellet', 'rundfjellet', 'malangen', 'charlottenlund', 'tove', 'kvaloya', 'kvaløya', 'lyngen',
+  'rc', 'cl', 'wfa', 'ok',
   'open', 'closed', 'yes', 'tbd', 'new', 'extra', 'group', 'private', 'vip',
   'one', 'two', 'three', 'four', 'five', 'six',
   'hrs', 'hr', 'min', 'max', 'day', 'etc',
@@ -1699,16 +1700,6 @@ function extractAssignedGuidesFromCell(
     .replace(/\bkai\s*(?:8|21)\b/gi, ' ')
     .replace(/\b\d+\s*pax\b/gi, ' ');
 
-  // Track which tokens appear outside parentheses so unknown prose inside "(take the key)"
-  // is never misclassified as a guide while real staff inside "(Kt joins)" still match.
-  const outsideParensText = cleaned.replace(/\([^)]*\)/g, ' ');
-  const outsideTokensLower = new Set(
-    outsideParensText
-      .split(/[^A-Za-zÆØÅæøå]+/)
-      .filter((t) => t.length > 0)
-      .map((t) => t.toLowerCase())
-  );
-
   const rawTokens = cleaned.split(/[^A-Za-zÆØÅæøå]+/).filter((t) => t.length > 0);
   const allShortTokens = rawTokens.length > 0 && rawTokens.every((t) => t.length <= 3);
   const hasKnownStaffList = knownStaffInitials.size > 0;
@@ -1726,12 +1717,9 @@ function extractAssignedGuidesFromCell(
 
     const isKnownInitials = knownStaffInitials.has(lower);
     const isStaffName = staffFirstNamesLower.has(lower);
-    // 3-letter words like "key" / "max" are NEVER accepted unless they match a real staff
-    // initial or staff first name (e.g. "Ana", "Ida"). Unknown 2-letter tokens are only
-    // accepted when capitalized outside parentheses (e.g. brand-new guide not yet in cols 68..105).
-    const isFallbackTwoLetter =
-      token.length === 2 &&
-      (!hasKnownStaffList || (!isAllLower && outsideTokensLower.has(lower)));
+    // When the staff/duty initials list is available, ONLY accept known staff initials or
+    // staff first names — never guess unknown 2-letter abbreviations like "RC" from prose.
+    const isFallbackTwoLetter = token.length === 2 && !hasKnownStaffList;
 
     if ((isKnownInitials || isStaffName || isFallbackTwoLetter) && !seen.has(lower)) {
       seen.add(lower);
@@ -1759,8 +1747,7 @@ function extractDriverCandidatesFromGroup(
 
     const isKnownInitials = knownStaffInitials.has(lower);
     const isStaffName = staffFirstNamesLower.has(lower);
-    const isFallbackTwoLetter =
-      token.length === 2 && (!hasKnownStaffList || token !== lower);
+    const isFallbackTwoLetter = token.length === 2 && !hasKnownStaffList;
     if ((isKnownInitials || isStaffName || isFallbackTwoLetter) && !seen.has(lower)) {
       seen.add(lower);
       found.push(token);
@@ -1988,6 +1975,7 @@ export function parseTourCellRoles(
     MINIBUS_DRIVER_REGEX,
     (fullMatch, groupRaw: string, matchOffset: number, fullStr: string) => {
       const rawTokens = groupRaw.split(/[^A-Za-zÆØÅæøå]+/).filter((t) => t.length > 0);
+      const hasKnownStaffList = knownStaffInitials.size > 0;
       const candidates: string[] = [];
       for (const token of rawTokens) {
         const lower = token.toLowerCase();
@@ -1996,7 +1984,7 @@ export function parseTourCellRoles(
         const isKnown =
           knownStaffInitials.has(lower) ||
           knownNamesLower.has(lower) ||
-          (token.length === 2 && token !== lower) ||
+          (token.length === 2 && !hasKnownStaffList) ||
           (token.length >= 3 && token[0] !== token[0]!.toLowerCase());
         if (isKnown) {
           candidates.push(token);
