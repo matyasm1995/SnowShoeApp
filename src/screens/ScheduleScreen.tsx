@@ -933,13 +933,13 @@ export function ScheduleScreen() {
                   ]}
                 >
                   <View style={styles.tourHeader}>
-                    <Text style={styles.tourTag}>
-                      {ct.isCharter ? 'CHARTER' : 'TOUR'}
-                      {ct.startTimeLabel
-                        ? ` · ${ct.startTimeLabel}${ct.endTimeLabel ? `–${ct.endTimeLabel}` : ''}`
-                        : ''}
-                    </Text>
-                    <View style={styles.badgesRow}>
+                    <View style={styles.tourHeaderLeft}>
+                      <Text style={styles.tourTag}>
+                        {ct.isCharter ? 'CHARTER' : 'TOUR'}
+                        {ct.startTimeLabel
+                          ? ` · ${ct.startTimeLabel}${ct.endTimeLabel ? `–${ct.endTimeLabel}` : ''}`
+                          : ''}
+                      </Text>
                       {ct.isMine ? (
                         <View
                           style={ct.myRole === 'driver' ? styles.driverBadge : styles.mineBadge}
@@ -955,34 +955,37 @@ export function ScheduleScreen() {
                           </Text>
                         </View>
                       ) : null}
-                      {statusBadge ? (
-                        <View
-                          style={[
-                            styles.statusColorBadge,
-                            { backgroundColor: statusBadge.bg, borderColor: statusBadge.color },
-                          ]}
-                        >
-                          <Text style={[styles.statusColorText, { color: statusBadge.color }]}>
-                            {statusBadge.label}
-                          </Text>
-                        </View>
-                      ) : null}
-                      {ct.shipName ? (
-                        <View style={styles.shipBadge}>
-                          <Ship color={colors.ice} size={12} />
-                          <Text style={styles.shipText}>{ct.shipName}</Text>
-                        </View>
-                      ) : null}
-                      {ct.vehicle ? (
-                        <View style={styles.vehicleBadge}>
-                          <Bus color={colors.accentSoft} size={12} />
-                          <Text style={styles.vehicleText}>{ct.vehicle}</Text>
-                        </View>
-                      ) : null}
+                      <Text style={styles.tourTitle}>{ct.tourName}</Text>
                     </View>
+                    {ct.vehicle || statusBadge || ct.shipName ? (
+                      <View style={styles.badgesColumn}>
+                        {ct.vehicle ? (
+                          <View style={styles.vehicleBadge}>
+                            <Bus color={colors.background} size={12} />
+                            <Text style={styles.vehicleText}>{ct.vehicle}</Text>
+                          </View>
+                        ) : null}
+                        {statusBadge ? (
+                          <View
+                            style={[
+                              styles.statusColorBadge,
+                              { backgroundColor: statusBadge.bg, borderColor: statusBadge.color },
+                            ]}
+                          >
+                            <Text style={[styles.statusColorText, { color: statusBadge.color }]}>
+                              {statusBadge.label}
+                            </Text>
+                          </View>
+                        ) : null}
+                        {ct.shipName ? (
+                          <View style={styles.shipBadge}>
+                            <Ship color="rgba(56, 189, 248, 0.7)" size={12} />
+                            <Text style={styles.shipText}>{ct.shipName}</Text>
+                          </View>
+                        ) : null}
+                      </View>
+                    ) : null}
                   </View>
-
-                  <Text style={styles.tourTitle}>{ct.tourName}</Text>
 
                   <View style={styles.allGuidesRow}>
                     <Text style={styles.allGuidesLabel}>Guides:</Text>
@@ -1227,13 +1230,13 @@ export function ScheduleScreen() {
             ]}
           >
             <View style={styles.tourHeader}>
-              <Text style={styles.tourTag}>
-                {tour.isCharter ? 'CHARTER' : 'TOUR'}
-                {tour.startTimeLabel
-                  ? ` · ${tour.startTimeLabel}${tour.endTimeLabel ? `–${tour.endTimeLabel}` : ''}`
-                  : ''}
-              </Text>
-              <View style={styles.badgesRow}>
+              <View style={styles.tourHeaderLeft}>
+                <Text style={styles.tourTag}>
+                  {tour.isCharter ? 'CHARTER' : 'TOUR'}
+                  {tour.startTimeLabel
+                    ? ` · ${tour.startTimeLabel}${tour.endTimeLabel ? `–${tour.endTimeLabel}` : ''}`
+                    : ''}
+                </Text>
                 {isDriverOnly ? (
                   <View style={styles.driverBadge}>
                     <Text style={styles.driverBadgeText}>
@@ -1243,52 +1246,64 @@ export function ScheduleScreen() {
                     </Text>
                   </View>
                 ) : null}
-                {statusBadge ? (
-                  <View
-                    style={[
-                      styles.statusColorBadge,
-                      { backgroundColor: statusBadge.bg, borderColor: statusBadge.color },
-                    ]}
-                  >
-                    <Text style={[styles.statusColorText, { color: statusBadge.color }]}>
-                      {statusBadge.label}
-                    </Text>
-                  </View>
-                ) : null}
-                {tour.shipName ? (
-                  <View style={styles.shipBadge}>
-                    <Ship color={colors.ice} size={12} />
-                    <Text style={styles.shipText}>{tour.shipName}</Text>
-                  </View>
-                ) : null}
-                {tour.vehicle ? (
-                  <View style={styles.vehicleBadge}>
-                    <Bus color={colors.accentSoft} size={12} />
-                    <Text style={styles.vehicleText}>{tour.vehicle}</Text>
-                  </View>
-                ) : null}
+                <Text style={styles.tourTitle}>{tour.tourName}</Text>
               </View>
+              {tour.vehicle || statusBadge || tour.shipName ? (
+                <View style={styles.badgesColumn}>
+                  {tour.vehicle ? (
+                    <View style={styles.vehicleBadge}>
+                      <Bus color={colors.background} size={12} />
+                      <Text style={styles.vehicleText}>{tour.vehicle}</Text>
+                    </View>
+                  ) : null}
+                  {statusBadge ? (
+                    <View
+                      style={[
+                        styles.statusColorBadge,
+                        { backgroundColor: statusBadge.bg, borderColor: statusBadge.color },
+                      ]}
+                    >
+                      <Text style={[styles.statusColorText, { color: statusBadge.color }]}>
+                        {statusBadge.label}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {tour.shipName ? (
+                    <View style={styles.shipBadge}>
+                      <Ship color="rgba(56, 189, 248, 0.7)" size={12} />
+                      <Text style={styles.shipText}>{tour.shipName}</Text>
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
             </View>
 
-            <View style={styles.tourMainRow}>
-              <View style={styles.tourMainLeft}>
-                <Text style={styles.tourTitle}>{tour.tourName}</Text>
-
-                {(() => {
-                  const myInitLower = profile.initials.trim().toLowerCase();
-                  const coGuides = tour.assignedGuides.filter(
-                    (g) => g.toLowerCase() !== myInitLower
-                  );
-                  if (isDriverOnly && tour.assignedGuides.length > 0) {
-                    return (
+            {(() => {
+              const myInitLower = profile.initials.trim().toLowerCase();
+              const coGuides = tour.assignedGuides.filter(
+                (g) => g.toLowerCase() !== myInitLower
+              );
+              const showCrew =
+                (isDriverOnly && tour.assignedGuides.length > 0) ||
+                (!isDriverOnly && (coGuides.length > 0 || Boolean(tour.driverLabel)));
+              const showTaxi = tourHasTaxiScheduled({
+                vehicle: tour.vehicle,
+                rawText: tour.rawText,
+                cellNote: tour.cellNote,
+                commentsText: tour.commentsList
+                  .map((c) => `${c.content} ${c.replies.map((r) => r.content).join(' ')}`)
+                  .join(' '),
+              });
+              if (!showCrew && !showTaxi) return null;
+              return (
+                <View style={styles.tourMainRow}>
+                  <View style={styles.tourMainLeft}>
+                    {isDriverOnly && tour.assignedGuides.length > 0 ? (
                       <Text style={styles.crewLine}>
                         Guide:{' '}
                         {tour.assignedGuides.map((g) => formatInitialWithName(g)).join(', ')}
                       </Text>
-                    );
-                  }
-                  if (!isDriverOnly && (coGuides.length > 0 || tour.driverLabel)) {
-                    return (
+                    ) : !isDriverOnly && (coGuides.length > 0 || tour.driverLabel) ? (
                       <View style={styles.myCrewCol}>
                         {coGuides.length > 0 ? (
                           <Text style={styles.crewLine}>
@@ -1300,37 +1315,29 @@ export function ScheduleScreen() {
                           <Text style={styles.crewLine}>Driver: {tour.driverLabel}</Text>
                         ) : null}
                       </View>
-                    );
-                  }
-                  return null;
-                })()}
-              </View>
+                    ) : null}
+                  </View>
 
-              {tourHasTaxiScheduled({
-                vehicle: tour.vehicle,
-                rawText: tour.rawText,
-                cellNote: tour.cellNote,
-                commentsText: tour.commentsList
-                  .map((c) => `${c.content} ${c.replies.map((r) => r.content).join(' ')}`)
-                  .join(' '),
-              }) ? (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={(e) => {
-                    e.stopPropagation();
-                    setTaxiModalTourLabel(
-                      tour.startTimeLabel
-                        ? `${tour.tourName} · ${tour.startTimeLabel}`
-                        : tour.tourName
-                    );
-                  }}
-                  style={({ pressed }) => [styles.orderTaxiChip, pressed && styles.pressed]}
-                >
-                  <Phone color={colors.warning} size={15} />
-                  <Text style={styles.orderTaxiChipText}>Order Taxi</Text>
-                </Pressable>
-              ) : null}
-            </View>
+                  {showTaxi ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        setTaxiModalTourLabel(
+                          tour.startTimeLabel
+                            ? `${tour.tourName} · ${tour.startTimeLabel}`
+                            : tour.tourName
+                        );
+                      }}
+                      style={({ pressed }) => [styles.orderTaxiChip, pressed && styles.pressed]}
+                    >
+                      <Phone color={colors.warning} size={15} />
+                      <Text style={styles.orderTaxiChipText}>Order Taxi</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              );
+            })()}
 
             <View style={styles.tourFooter}>
               <View style={styles.paxChip}>
@@ -2505,43 +2512,69 @@ const styles = StyleSheet.create({
   tourHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 8,
-    flexWrap: 'wrap',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  tourHeaderLeft: {
+    flex: 1,
+    alignItems: 'flex-start',
+    gap: 4,
   },
   tourTag: { color: colors.accentSoft, fontSize: 11, fontWeight: '800' },
-  badgesRow: { flexDirection: 'row', gap: 6, alignItems: 'center', flexWrap: 'wrap' },
+  badgesColumn: {
+    flexShrink: 0,
+    alignItems: 'flex-end',
+    gap: 4,
+  },
   statusColorBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
     borderWidth: 1,
-    paddingHorizontal: 6,
+    paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 5,
+    minHeight: 20,
   },
-  statusColorText: { fontSize: 9, fontWeight: '900', letterSpacing: 0.4 },
+  statusColorText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.2, lineHeight: 13 },
   shipBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: colors.iceDarkBg,
-    borderColor: colors.ice,
+    backgroundColor: '#0E1116',
+    borderColor: 'rgba(56, 189, 248, 0.28)',
     borderWidth: 1,
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 5,
+    minHeight: 20,
   },
-  shipText: { color: colors.ice, fontSize: 10, fontWeight: '800' },
+  shipText: {
+    color: 'rgba(148, 210, 244, 0.85)',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.2,
+    lineHeight: 13,
+  },
   vehicleBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#0E1116',
-    borderColor: colors.border,
+    backgroundColor: colors.accent,
+    borderColor: colors.accent,
     borderWidth: 1,
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 5,
+    minHeight: 20,
   },
-  vehicleText: { color: colors.textSecondary, fontSize: 10, fontWeight: '700' },
+  vehicleText: {
+    color: colors.background,
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.2,
+    lineHeight: 13,
+  },
   tourMainRow: {
     flexDirection: 'row',
     alignItems: 'center',

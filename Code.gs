@@ -1041,7 +1041,8 @@ function pushMatchRegularTitle(headerTitle) {
 function pushBuildDisplayName(headerTitle, cellText, shipName) {
   var regular = pushMatchRegularTitle(headerTitle);
   if (regular) {
-    if (shipName && regular.toLowerCase().indexOf(shipName.toLowerCase()) === -1) {
+    var isHgTrip = regular === "HG ski trip" || regular === "HG snowshoe trip";
+    if (!isHgTrip && shipName && regular.toLowerCase().indexOf(shipName.toLowerCase()) === -1) {
       return regular + " · " + shipName;
     }
     return regular;

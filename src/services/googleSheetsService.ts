@@ -1011,7 +1011,8 @@ function buildDisplayTourName(params: {
 
   const regularTitle = matchRegularTourTitle(headerTitle);
   if (regularTitle) {
-    if (shipName && !regularTitle.toLowerCase().includes(shipName.toLowerCase())) {
+    const isHgTrip = regularTitle === 'HG ski trip' || regularTitle === 'HG snowshoe trip';
+    if (!isHgTrip && shipName && !regularTitle.toLowerCase().includes(shipName.toLowerCase())) {
       return `${regularTitle} · ${shipName}`;
     }
     return regularTitle;
